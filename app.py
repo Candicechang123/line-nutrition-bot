@@ -166,8 +166,8 @@ def handle(ev):
     if src.get("type") in ("group","room") and msg["type"]=="text":
         mentionees=(msg.get("mention") or {}).get("mentionees",[])
         if not any(m.get("isSelf") for m in mentionees): return
+    loading(user)
     if msg["type"]=="image":
-        loading(user)
         try: est=llm_estimate(image_b64=download_image(msg["id"]))
         except Exception as e:
             detail=""
@@ -309,13 +309,15 @@ def meal_card(meal_id, items, kcal, p, carb, fat, extra=None, today=None):
         row("蛋白質 (Protein)",f"{p:.0f}g","#2563EB"),
         row("碳水 (Carbs)",f"{carb:.0f}g","#059669"),
         row("脂肪 (Fat)",f"{fat:.0f}g","#DC2626"),
-        *([row("今日熱量 (Today)",f"{today[0]:.0f}/{today[4]} kcal ({today[0]/today[4]*100:.0f}%) 還差{max(today[4]-today[0],0):.0f}","#111111"),
-           row("今日蛋白質 (Protein)",f"{today[1]:.0f}/{today[5]}g ({today[1]/today[5]*100:.0f}%)","#2563EB"),
-           row("今日碳水 (Carbs)",f"{today[2]:.0f}/{today[6]}g ({today[2]/today[6]*100:.0f}%)","#059669"),
-           row("今日脂肪 (Fat)",f"{today[3]:.0f}/{today[7]}g ({today[3]/today[7]*100:.0f}%)","#DC2626")] if today else []),
         *([row("澱粉 (Starch)",f"{extra['starch']:.0f}g","#D97706"),
            row("膳食纖維 (Fiber)",f"{extra['fiber']:.0f}g","#7C3AED"),
-           row("估算信心 (Confidence)",str(extra.get("confidence","中")),"#111111")] if extra else []),
+           row("估算信心",str(extra.get("confidence","中")),"#111111")] if extra else []),
+        *([{"type":"separator"},
+           {"type":"text","text":"今日進度 (Today)","size":"sm","weight":"bold"},
+           row("熱量",f"{today[0]:.0f}/{today[4]} ({today[0]/today[4]*100:.0f}%) 差{max(today[4]-today[0],0):.0f}","#111111"),
+           row("蛋白質",f"{today[1]:.0f}/{today[5]}g ({today[1]/today[5]*100:.0f}%)","#2563EB"),
+           row("碳水",f"{today[2]:.0f}/{today[6]}g ({today[2]/today[6]*100:.0f}%)","#059669"),
+           row("脂肪",f"{today[3]:.0f}/{today[7]}g ({today[3]/today[7]*100:.0f}%)","#DC2626")] if today else []),
         {"type":"separator"}]},
       "footer":{"type":"box","layout":"vertical","spacing":"sm","contents":[
         {"type":"button","style":"primary","color":"#22C55E","action":{"type":"postback","label":"修正這餐","data":f"edit:{meal_id}","displayText":"修正這餐"}},
