@@ -161,7 +161,15 @@ def advice(user):
 def handle(ev):
     if ev.get("type")=="postback":
         user=ev["source"].get("userId","unknown"); data=ev["postback"]["data"]; token=ev["replyToken"]
-        act,mid=data.split(":")
+        parts=data.split(":"); act,mid=parts[0],parts[1]
+        if act=="scale":
+            f=float(parts[2]); c=db(); row=c.execute("SELECT kcal,p,c,f,note FROM meals WHERE id=? AND user=?",(mid,user)).fetchone()
+            if row:
+                k,p,carb,fat,note=[row[0]*f,row[1]*f,row[2]*f,row[3]*f,row[4]]
+                c.execute("UPDATE meals SET kcal=?,p=?,c=?,f=? WHERE id=? AND user=?",(k,p,carb,fat,mid,user)); c.commit(); c.close()
+                try: reply_flex(token,f"份量已調整 #{mid}",meal_card(int(mid),note,k,p,carb,fat,today=(*today_totals(user),*daily_targets(user))))
+                except Exception: reply(token,f"份量已調整 #{mid}：{k:.0f} kcal\n\n"+advice(user))
+            return
         if act=="deleteall":
             c=db(); c.execute("DELETE FROM meals WHERE user=? AND day=?",(user,str(date.today()))); c.execute("DELETE FROM imghash WHERE user=? AND day=?",(user,str(date.today()))); c.commit(); c.close()
             reply(token,"今日餐點已全部刪除。\n\n"+advice(user)); return
@@ -169,7 +177,9 @@ def handle(ev):
             c=db(); c.execute("DELETE FROM meals WHERE id=? AND user=?",(mid,user)); c.commit(); c.close()
             reply(token,f"已移除餐點 #{mid}。\n"+advice(user))
         elif act=="edit":
-            reply(token,f"請傳修正後內容，格式：改 #{mid} 雞胸150g 白飯1碗")
+            c=db(); row=c.execute("SELECT note FROM meals WHERE id=? AND user=?",(mid,user)).fetchone(); c.close()
+            note=row[0] if row else ""
+            reply(token,f"✏️ 編輯 #{mid}\n\n長按複製下面這段，改克數或增刪項目後傳回來，我就重新計算：\n\n改 #{mid} {note}")
         return
     if ev.get("type")=="follow":
         reply(ev["replyToken"],"歡迎使用凱蒂斯飲控營養！先完成個人設定我才能算你的每日目標，傳一句就可以：\ninbody 體重50 身高160 生日1997/12/3 骨骼肌19 體脂25 目標增肌減脂 女生 訓練量中\n（數字換成你的；目標可選增肌/減脂/增肌減脂/維持，訓練量低/中/高）\n之後傳餐點照片或文字，我就幫你算營養。"); return
@@ -236,12 +246,12 @@ def handle(ev):
         if text in ("幫助","help","指令"):
             reply(token,"用法：\n1) 群組 @我 + 食物文字（例：雞胸1份 白飯1碗 雞蛋2顆）\n2) 直接傳餐點照片\n3) 設定：inbody 體重70 骨骼肌32 體脂18 目標增肌\n4) 查進度：今日"); return
         import datetime as _dt
-        m=re.match(r"改\s*#?(\d+)\s+(.+)",text)
+        m=re.match(r"(?:改|加|刪項目|移除項目)\s*#?(\d+)\s+(.+)",text)
         if m:
             mid,corr=m.group(1),m.group(2)
             c=db(); old=c.execute("SELECT note FROM meals WHERE id=? AND user=?",(mid,user)).fetchone(); c.close()
             if not old: reply(token,f"找不到 #{mid} 這餐，傳「食譜」看今日編號。"); return
-            est=llm_estimate(text=f"原餐點：{old[0]}。使用者修正：{corr}。只改修正提到的項目，其他食物與克數保持不變，重新估算完整一餐。")
+            est=llm_estimate(text=f"原餐點：{old[0]}。使用者修正：{text}。依修正增刪或調整項目，其他食物與克數保持不變，重新估算完整一餐。")
             if est:
                 kcal,p,carb,fat,items=est["kcal"],est["protein"],est["carb"],est["fat"],est.get("items",corr)
                 c=db(); c.execute("UPDATE meals SET kcal=?,p=?,c=?,f=?,note=? WHERE id=? AND user=?",(kcal,p,carb,fat,items,mid,user)); c.commit(); c.close()
@@ -249,6 +259,15 @@ def handle(ev):
                 except Exception: reply(token,f"已修正 #{mid}：{items}\n{kcal:.0f} kcal 蛋白質 {p:.0f}g\n\n"+advice(user))
                 return
             reply(token,"修正暫時失敗，請稍後再試。"); return
+        m=re.match(r"份量\s*#?(\d+)\s*(\d+)%",text)
+        if m:
+            f=int(m.group(2))/100; c=db(); row=c.execute("SELECT kcal,p,c,f,note FROM meals WHERE id=? AND user=?",(m.group(1),user)).fetchone()
+            if row:
+                k,p,carb,fat,note=row[0]*f,row[1]*f,row[2]*f,row[3]*f,row[4]
+                c.execute("UPDATE meals SET kcal=?,p=?,c=?,f=? WHERE id=? AND user=?",(k,p,carb,fat,m.group(1),user)); c.commit(); c.close()
+                try: reply_flex(token,"份量已調整",meal_card(int(m.group(1)),note,k,p,carb,fat,today=(*today_totals(user),*daily_targets(user))))
+                except Exception: reply(token,f"份量已調整為 {m.group(2)}%：{k:.0f} kcal\n\n"+advice(user))
+            return
         if text in ("重新計算","清除去重"):
             c=db(); c.execute("DELETE FROM imghash WHERE user=?",(user,)); c.commit(); c.close()
             reply(token,"已清除照片去重紀錄，同一張照片可以重新傳了。"); return
@@ -379,7 +398,12 @@ def meal_card(meal_id, items, kcal, p, carb, fat, extra=None, today=None):
         {"type":"separator"}]},
       "footer":{"type":"box","layout":"vertical","spacing":"sm","contents":[
         {"type":"button","style":"primary","color":"#22C55E","action":{"type":"postback","label":"修正這餐","data":f"edit:{meal_id}","displayText":"修正這餐"}},
-        {"type":"button","style":"secondary","action":{"type":"postback","label":"移除這餐","data":f"delete:{meal_id}","displayText":"移除這餐"}}]}}
+        {"type":"button","style":"secondary","action":{"type":"postback","label":"移除這餐","data":f"delete:{meal_id}","displayText":"移除這餐"}},
+        {"type":"box","layout":"horizontal","spacing":"sm","contents":[
+          {"type":"button","style":"secondary","height":"sm","action":{"type":"postback","label":"-10%","data":f"scale:{meal_id}:0.9","displayText":"份量 -10%"}},
+          {"type":"button","style":"secondary","height":"sm","action":{"type":"postback","label":"-20%","data":f"scale:{meal_id}:0.8","displayText":"份量 -20%"}},
+          {"type":"button","style":"secondary","height":"sm","action":{"type":"postback","label":"+10%","data":f"scale:{meal_id}:1.1","displayText":"份量 +10%"}},
+          {"type":"button","style":"secondary","height":"sm","action":{"type":"postback","label":"+20%","data":f"scale:{meal_id}:1.2","displayText":"份量 +20%"}}]}]}}
 
 
 ATLAS="https://drchangray.com/strength-atlas"
