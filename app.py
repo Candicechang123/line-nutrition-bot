@@ -91,7 +91,11 @@ def estimate_text(text):
             kcal+=k*n; p+=pr*n; c+=ca*n; f+=fa*n; hits.append(f"{name}×{n:g}")
     return (kcal,p,c,f,hits) if hits else None
 
-PROMPT='估算這餐營養，只回JSON: {"kcal":數字,"protein":克,"carb":克,"starch":澱粉克,"fat":克,"fiber":膳食纖維克,"confidence":"高/中/低","items":"食物清單含克數"}。照片有克數標籤時以標籤為準。'
+PROMPT=('逐項計算這餐營養：先在心裡逐一估算每樣食物的熱量與蛋白質再加總，不可漏算任何一項，'
+'尤其肉類（帶皮雞腿肉每100g約190kcal蛋白質19g脂肪12g、雞胸117kcal蛋白質23g、板豆腐96kcal蛋白質10g、'
+'雞蛋每顆約75kcal蛋白質7g、熟飯每100g約150kcal、豆漿每100ml約35kcal蛋白質3.6g、燙青菜每100g約30kcal）。'
+'克數以標籤或使用者寫的為準（未註明生熟以熟重計）。加總後檢查 kcal 應約等於 蛋白質*4+碳水*4+脂肪*9。'
+'只回JSON: {"kcal":數字,"protein":克,"carb":克,"starch":澱粉克,"fat":克,"fiber":膳食纖維克,"confidence":"高/中/低","items":"食物清單含克數"}')
 def llm_text(prompt):
     if not GEMINI_KEY: return None
     body={"contents":[{"parts":[{"text":prompt}]}]}
@@ -433,12 +437,7 @@ def meal_card(meal_id, items, kcal, p, carb, fat, extra=None, today=None):
       "footer":{"type":"box","layout":"vertical","spacing":"sm","contents":[
         {"type":"box","layout":"horizontal","spacing":"sm","contents":[
           {"type":"button","style":"primary","color":"#22C55E","height":"sm","action":{"type":"postback","label":"修正這餐","data":f"edit:{meal_id}","displayText":"修正這餐"}},
-          {"type":"button","style":"secondary","height":"sm","action":{"type":"postback","label":"移除這餐","data":f"delete:{meal_id}","displayText":"移除這餐"}}]},
-        {"type":"box","layout":"horizontal","spacing":"sm","contents":[
-          {"type":"button","style":"secondary","height":"sm","action":{"type":"postback","label":"-10%","data":f"scale:{meal_id}:0.9","displayText":"份量 -10%"}},
-          {"type":"button","style":"secondary","height":"sm","action":{"type":"postback","label":"-20%","data":f"scale:{meal_id}:0.8","displayText":"份量 -20%"}},
-          {"type":"button","style":"secondary","height":"sm","action":{"type":"postback","label":"+10%","data":f"scale:{meal_id}:1.1","displayText":"份量 +10%"}},
-          {"type":"button","style":"secondary","height":"sm","action":{"type":"postback","label":"+20%","data":f"scale:{meal_id}:1.2","displayText":"份量 +20%"}}]}]}}
+          {"type":"button","style":"secondary","height":"sm","action":{"type":"postback","label":"移除這餐","data":f"delete:{meal_id}","displayText":"移除這餐"}}]}]}}
 
 
 ATLAS="https://drchangray.com/strength-atlas"
