@@ -1,0 +1,156 @@
+{
+ "雞胸": {
+  "tfda_id": "I0402402",
+  "sample": "去皮清肉(肉雞)",
+  "portion_g": 100,
+  "per100g": {
+   "kcal": 117.0,
+   "protein": 23.3,
+   "carb": 0.6,
+   "fat": 1.9
+  }
+ },
+ "雞腿": {
+  "tfda_id": "I0404501",
+  "sample": "去皮去骨雞腿(肉雞)",
+  "portion_g": 100,
+  "per100g": {
+   "kcal": 165.0,
+   "protein": 19.8,
+   "carb": 0.0,
+   "fat": 8.9
+  }
+ },
+ "雞蛋": {
+  "tfda_id": "K01001",
+  "sample": "雞蛋平均值",
+  "portion_g": 55,
+  "per100g": {
+   "kcal": 135.0,
+   "protein": 12.7,
+   "carb": 1.6,
+   "fat": 8.9
+  }
+ },
+ "茶葉蛋": {
+  "tfda_id": "K01121",
+  "sample": "茶葉蛋平均值",
+  "portion_g": 55,
+  "per100g": {
+   "kcal": 145.0,
+   "protein": 13.7,
+   "carb": 2.2,
+   "fat": 9.1
+  }
+ },
+ "牛奶": {
+  "tfda_id": "L01021",
+  "sample": "全脂鮮乳平均值",
+  "portion_g": 240,
+  "per100g": {
+   "kcal": 63.0,
+   "protein": 3.1,
+   "carb": 4.8,
+   "fat": 3.6
+  }
+ },
+ "豆漿": {
+  "tfda_id": "H1150201",
+  "sample": "豆漿(無糖)",
+  "portion_g": 300,
+  "per100g": {
+   "kcal": 35.0,
+   "protein": 3.6,
+   "carb": 0.7,
+   "fat": 1.9
+  }
+ },
+ "豆腐": {
+  "tfda_id": "R4700902",
+  "sample": "傳統豆腐(2022年取樣)",
+  "portion_g": 100,
+  "per100g": {
+   "kcal": 96.0,
+   "protein": 9.6,
+   "carb": 1.9,
+   "fat": 5.5
+  }
+ },
+ "牛肉": {
+  "tfda_id": "I01101",
+  "sample": "牛肉火鍋片平均值",
+  "portion_g": 100,
+  "per100g": {
+   "kcal": 250.0,
+   "protein": 19.1,
+   "carb": 0.0,
+   "fat": 18.7
+  }
+ },
+ "鮭魚": {
+  "tfda_id": "J04024",
+  "sample": "大西洋鮭魚平均值(去皮)",
+  "portion_g": 100,
+  "per100g": {
+   "kcal": 221.0,
+   "protein": 20.2,
+   "carb": 0.0,
+   "fat": 14.9
+  }
+ },
+ "鮪魚": {
+  "tfda_id": "J0414601",
+  "sample": "鮪魚生魚片",
+  "portion_g": 100,
+  "per100g": {
+   "kcal": 100.0,
+   "protein": 23.3,
+   "carb": 0.0,
+   "fat": 0.1
+  }
+ },
+ "蝦": {
+  "tfda_id": "J21009",
+  "sample": "白對蝦平均值",
+  "portion_g": 100,
+  "per100g": {
+   "kcal": 99.0,
+   "protein": 21.3,
+   "carb": 0.0,
+   "fat": 0.9
+  }
+ },
+ "白飯": {
+  "tfda_id": "A0550601",
+  "sample": "白飯",
+  "portion_g": 150,
+  "per100g": {
+   "kcal": 183.0,
+   "protein": 3.1,
+   "carb": 41.0,
+   "fat": 0.3
+  }
+ },
+ "毛豆": {
+  "tfda_id": "H1100101",
+  "sample": "毛豆仁",
+  "portion_g": 100,
+  "per100g": {
+   "kcal": 129.0,
+   "protein": 14.6,
+   "carb": 12.5,
+   "fat": 3.3
+  }
+ },
+ "燕麥": {
+  "tfda_id": "A0810101",
+  "sample": "燕麥片",
+  "portion_g": 40,
+  "per100g": {
+   "kcal": 393.0,
+   "protein": 12.3,
+   "carb": 64.1,
+   "fat": 9.7
+  }
+ }
+}

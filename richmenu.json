@@ -1,0 +1,4 @@
+{"size":{"width":2500,"height":843},"selected":true,"name":"nutrition-menu","chatBarText":"功能選單 Menu","areas":[
+{"bounds":{"x":0,"y":0,"width":833,"height":843},"action":{"type":"message","text":"今日"}},
+{"bounds":{"x":833,"y":0,"width":834,"height":843},"action":{"type":"message","text":"食譜"}},
+{"bounds":{"x":1667,"y":0,"width":833,"height":843},"action":{"type":"message","text":"menu"}}]}
