@@ -64,6 +64,16 @@ def estimate_text(text):
     return (kcal,p,c,f,hits) if hits else None
 
 def llm_estimate(text=None, image_b64=None):
+    if GEMINI_KEY:
+        parts=[{"text":PROMPT+(text or "估算照片中餐點")}]
+        if image_b64: parts.append({"inline_data":{"mime_type":"image/jpeg","data":image_b64}})
+        body={"contents":[{"parts":parts}]}
+        req=urllib.request.Request(
+          f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}",
+          data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
+        out=json.load(urllib.request.urlopen(req,timeout=60))
+        txt=out["candidates"][0]["content"]["parts"][0]["text"]
+        return json.loads(txt[txt.index("{"):txt.rindex("}")+1])
     if not OPENAI_KEY: return None
     prompt = ("估算這餐營養，只回JSON: {\"kcal\":數字,\"protein\":克,\"carb\":克,\"fat\":克,\"items\":\"食物清單\"}。"
               + (f"食物描述:{text}" if text else "看照片估算份量。"))
