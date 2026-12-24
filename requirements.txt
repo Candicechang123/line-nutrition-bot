@@ -1,1 +1,1 @@
-# no external dependencies (stdlib only)
+psycopg[binary]

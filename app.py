@@ -26,17 +26,40 @@ FOODS = {
     "燕麥": (150, 5, 27, 3), "吐司": (160, 6, 30, 2), "漢堡": (550, 25, 45, 28),
 }
 
+DATABASE_URL=os.environ.get("DATABASE_URL","")
+class PG:
+    """Postgres wrapper mimicking sqlite3 cursor usage; data survives redeploys."""
+    def __init__(self):
+        import psycopg
+        self.conn=psycopg.connect(DATABASE_URL, autocommit=False)
+        self.cur=self.conn.cursor(); self.lastrowid=None
+    def execute(self, sql, params=()):
+        q=sql.replace("?","%s").replace("user=",'"user"=').replace("(user,",'("user",').replace("user TEXT",'"user" TEXT')
+        q=q.replace("INTEGER PRIMARY KEY AUTOINCREMENT","SERIAL PRIMARY KEY")
+        q=q.replace("INSERT OR REPLACE INTO inbody VALUES(%s,%s)",
+                    'INSERT INTO inbody("user",data) VALUES(%s,%s) ON CONFLICT("user") DO UPDATE SET data=EXCLUDED.data')
+        q=q.replace("day>=date('now','-6 days')","day>=(CURRENT_DATE-INTERVAL '6 days')::text")
+        if q.startswith("INSERT INTO meals"): q+=" RETURNING id"
+        self.cur.execute(q, params)
+        if "RETURNING id" in q: self.lastrowid=self.cur.fetchone()[0]
+        return self
+    def fetchone(self): return self.cur.fetchone()
+    def fetchall(self): return self.cur.fetchall()
+    def commit(self): self.conn.commit()
+    def close(self): self.conn.close()
+
 def db():
-    c = sqlite3.connect(DB)
+    c = PG() if DATABASE_URL else sqlite3.connect(DB)
     c.execute("CREATE TABLE IF NOT EXISTS inbody(user TEXT PRIMARY KEY, data TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS meals(id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT, day TEXT, kcal REAL, p REAL, c REAL, f REAL, note TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS exercise(id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT, day TEXT, kind TEXT, minutes REAL)")
     c.execute("CREATE TABLE IF NOT EXISTS weights(user TEXT, day TEXT, weight REAL, muscle REAL, fat_pct REAL)")
+    c.commit()
     return c
 
 def protein_target(ib):
     w = ib.get("weight", 70); goal = ib.get("goal", "增肌")
-    factor = {"增肌": 2.0, "減脂": 2.2, "維持": 1.6}.get(goal, 2.0)
+    factor = {"增肌": 2.0, "減脂": 2.2, "增肌減脂": 2.2, "維持": 1.6}.get(goal, 2.0)
     return round(w * factor)
 
 def today_totals(user):
@@ -142,10 +165,10 @@ def handle(ev):
             ib={}
             for k,pat in [("weight",r"體重\s*([\d.]+)"),("muscle",r"骨骼肌\s*([\d.]+)"),("fat_pct",r"體脂\s*([\d.]+)")]:
                 m=re.search(pat,text);  ib[k]=float(m.group(1)) if m else ib.get(k)
-            ib["goal"]=next((g for g in ("增肌","減脂","維持") if g in text),"增肌")
+            ib["goal"]=next((g for g in ("增肌減脂","增肌","減脂","維持") if g in text),"增肌")
             ib["level"]=next((g for g in ("初階","中階","進階") if g in text),"初階")
             c=db(); c.execute("INSERT OR REPLACE INTO inbody VALUES(?,?)",(user,json.dumps(ib))); c.commit(); c.close()
-            reply(token,f"InBody 已存：體重{ib.get('weight')}kg 骨骼肌{ib.get('muscle')}kg 體脂{ib.get('fat_pct')}% 目標{ib['goal']}\n每日蛋白質目標約 {protein_target(ib)}g（體重×{'2.0' if ib['goal']=='增肌' else '2.2' if ib['goal']=='減脂' else '1.6'}）"); return
+            reply(token,f"InBody 已存：體重{ib.get('weight')}kg 骨骼肌{ib.get('muscle')}kg 體脂{ib.get('fat_pct')}% 目標{ib['goal']}\n每日蛋白質目標約 {protein_target(ib)}g（體重×{'2.0' if ib['goal']=='增肌' else '2.2' if ib['goal'] in ('減脂','增肌減脂') else '1.6'}）"); return
         if text in ("個人設定","設定"):
             c=db(); row=c.execute("SELECT data FROM inbody WHERE user=?",(user,)).fetchone()
             w=c.execute("SELECT day,weight FROM weights WHERE user=? ORDER BY day DESC LIMIT 3",(user,)).fetchall(); c.close()
