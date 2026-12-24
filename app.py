@@ -70,7 +70,7 @@ def llm_estimate(text=None, image_b64=None):
         if image_b64: parts.append({"inline_data":{"mime_type":"image/jpeg","data":image_b64}})
         body={"contents":[{"parts":parts}]}
         req=urllib.request.Request(
-          f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}",
+          f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_KEY}",
           data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
         out=json.load(urllib.request.urlopen(req,timeout=60))
         txt=out["candidates"][0]["content"]["parts"][0]["text"]
@@ -129,7 +129,9 @@ def handle(ev):
         mentionees=(msg.get("mention") or {}).get("mentionees",[])
         if not any(m.get("isSelf") for m in mentionees): return
     if msg["type"]=="image":
-        est=llm_estimate(image_b64=download_image(msg["id"]))
+        try: est=llm_estimate(image_b64=download_image(msg["id"]))
+        except Exception as e:
+            print("IMG ERR",e); reply(token,f"照片辨識失敗（{type(e).__name__}），請補一句文字我馬上算，或稍後再傳一次。"); return
         if not est:
             reply(token,"收到照片了！目前沒設定影像辨識金鑰，請補一句文字（例：雞胸1份 白飯1碗），我馬上算。"); return
         kcal,p,carb,fat,items=est["kcal"],est["protein"],est["carb"],est["fat"],est.get("items","照片餐點")
@@ -143,6 +145,22 @@ def handle(ev):
             ib["level"]=next((g for g in ("初階","中階","進階") if g in text),"初階")
             c=db(); c.execute("INSERT OR REPLACE INTO inbody VALUES(?,?)",(user,json.dumps(ib))); c.commit(); c.close()
             reply(token,f"InBody 已存：體重{ib.get('weight')}kg 骨骼肌{ib.get('muscle')}kg 體脂{ib.get('fat_pct')}% 目標{ib['goal']}\n每日蛋白質目標約 {protein_target(ib)}g（體重×{'2.0' if ib['goal']=='增肌' else '2.2' if ib['goal']=='減脂' else '1.6'}）"); return
+        if text in ("個人設定","設定"):
+            c=db(); row=c.execute("SELECT data FROM inbody WHERE user=?",(user,)).fetchone()
+            w=c.execute("SELECT day,weight FROM weights WHERE user=? ORDER BY day DESC LIMIT 3",(user,)).fetchall(); c.close()
+            ib=json.loads(row[0]) if row else {}
+            reply(token,"⚙ 個人設定 (Profile)\n"
+              f"體重：{ib.get('weight','未設定')}kg｜骨骼肌：{ib.get('muscle','未設定')}kg｜體脂：{ib.get('fat_pct','未設定')}%\n"
+              f"目標：{ib.get('goal','未設定')}｜運動難度：{ib.get('level','初階')}\n"
+              +("近期體重："+"、".join(f"{d} {x}kg" for d,x in w)+"\n" if w else "")
+              +"修改身體資料：inbody 體重70 骨骼肌32 體脂18 目標增肌\n"
+              +"修改運動難度：傳「難度初階」「難度中階」或「難度進階」\n記錄體重：體重 70.5"); return
+        m=re.match(r"難度(初階|中階|進階)",text)
+        if m:
+            c=db(); row=c.execute("SELECT data FROM inbody WHERE user=?",(user,)).fetchone()
+            ib=json.loads(row[0]) if row else {}; ib["level"]=m.group(1)
+            c.execute("INSERT OR REPLACE INTO inbody VALUES(?,?)",(user,json.dumps(ib))); c.commit(); c.close()
+            reply(token,f"運動難度已設為{m.group(1)}，之後「運動」建議會依此調整。"); return
         if text in ("今日","今天","進度"): reply(token,advice(user)); return
         if text in ("幫助","help","指令"):
             reply(token,"用法：\n1) 群組 @我 + 食物文字（例：雞胸1份 白飯1碗 雞蛋2顆）\n2) 直接傳餐點照片\n3) 設定：inbody 體重70 骨骼肌32 體脂18 目標增肌\n4) 查進度：今日"); return
