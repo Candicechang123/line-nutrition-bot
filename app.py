@@ -98,7 +98,7 @@ def llm_estimate(text=None, image_b64=None):
         if image_b64: parts.append({"inline_data":{"mime_type":"image/jpeg","data":image_b64}})
         body={"contents":[{"parts":parts}]}
         req=urllib.request.Request(
-          f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_KEY}",
+          f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={GEMINI_KEY}",
           data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
         out=json.load(urllib.request.urlopen(req,timeout=60))
         txt=out["candidates"][0]["content"]["parts"][0]["text"]
