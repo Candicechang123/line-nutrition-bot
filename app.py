@@ -139,13 +139,14 @@ def advice(user):
     c=db(); row=c.execute("SELECT data FROM inbody WHERE user=?",(user,)).fetchone(); c.close()
     kcal,p,carb,fat = today_totals(user)
     if not row:
-        return f"今日已記錄：{kcal:.0f} kcal｜蛋白質 {p:.0f}g｜碳水 {carb:.0f}g｜脂肪 {fat:.0f}g\n還沒設定 InBody，傳「inbody 體重70 骨骼肌32 體脂18 目標增肌」我就能算每日蛋白質目標。"
+        return f"📊 今日進度\n\n熱量：{kcal:.0f} kcal\n蛋白質：{p:.0f}g\n碳水：{carb:.0f}g\n脂肪：{fat:.0f}g\n\n還沒設定個人資料，傳「個人設定」看填寫格式，我就能算每日目標。"
     ib=json.loads(row[0]); target=protein_target(ib); left=target-p
-    msg=f"今日：{kcal:.0f} kcal｜蛋白質(Protein) {p:.0f}/{target}g｜碳水(Carbs) {carb:.0f}g｜脂肪 {fat:.0f}g\n"
+    kt,pt,ct,ft=daily_targets(user)
+    msg=(f"📊 今日進度\n\n熱量：{kcal:.0f} / {kt} kcal（還差 {max(kt-kcal,0):.0f}）\n"
+         f"蛋白質：{p:.0f} / {target}g\n碳水：{carb:.0f} / {ct}g\n脂肪：{fat:.0f} / {ft}g\n\n")
     if left>0:
-        msg+=f"還缺蛋白質(Protein) {left:.0f}g，建議補："
-        msg+= "雞胸肉約"+str(round(left/31*100))+"g，或蛋白粉"+str(max(1,round(left/24)))+"份，或希臘優格"+str(max(1,round(left/17)))+"杯。"
-    else: msg+="蛋白質已達標，讚！注意總熱量與水分。"
+        msg+=f"還缺蛋白質 {left:.0f}g，建議補：\n・雞胸肉約 {round(left/31*100)}g\n・或蛋白粉 {max(1,round(left/24))} 份\n・或希臘優格 {max(1,round(left/17))} 杯"
+    else: msg+="✅ 蛋白質已達標，讚！\n注意總熱量與水分。"
     return msg
 
 def handle(ev):
@@ -393,7 +394,7 @@ def day_report(user, day):
     for i,note,k,p,carb,f in rows:
         lines.append(f"#{i} {note}｜{k:.0f}kcal 蛋白質(Protein){p:.0f}g")
         tk+=k; tp+=p; tc+=carb; tf+=f
-    lines.append(f"合計：{tk:.0f} kcal｜蛋白質(Protein) {tp:.0f}g｜碳水(Carbs) {tc:.0f}g｜脂肪(Fat) {tf:.0f}g")
+    lines.append(f"\n合計\n熱量：{tk:.0f} kcal\n蛋白質：{tp:.0f}g\n碳水：{tc:.0f}g\n脂肪：{tf:.0f}g")
     c=db(); ex=c.execute("SELECT kind,minutes FROM exercise WHERE user=? AND day=?",(user,day)).fetchall(); c.close()
     if ex: lines.append("🏃 運動 (Exercise)："+ "、".join(f"{k}{m:.0f}分鐘" for k,m in ex))
     lines.append("修正：傳「改 #編號 雞胸150g」；刪除：傳「刪 #編號」")
