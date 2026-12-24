@@ -64,6 +64,7 @@ def estimate_text(text):
             kcal+=k*n; p+=pr*n; c+=ca*n; f+=fa*n; hits.append(f"{name}×{n:g}")
     return (kcal,p,c,f,hits) if hits else None
 
+PROMPT='估算這餐營養，只回JSON: {"kcal":數字,"protein":克,"carb":克,"fat":克,"items":"食物清單含克數"}。'
 def llm_estimate(text=None, image_b64=None):
     if GEMINI_KEY:
         parts=[{"text":PROMPT+(text or "估算照片中餐點")}]
