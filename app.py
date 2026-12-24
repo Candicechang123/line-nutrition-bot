@@ -104,7 +104,10 @@ def llm_text(prompt):
             data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
         try:
             out=json.load(urllib.request.urlopen(req,timeout=60))
-            return out["candidates"][0]["content"]["parts"][0]["text"].strip()
+            t=out["candidates"][0]["content"]["parts"][0]["text"].strip()
+            import re as _re
+            t=_re.sub(r"\*\*(.+?)\*\*",r"\1",t); t=_re.sub(r"^\s*[*#]+\s*","・",t,flags=_re.M)
+            return t
         except Exception: continue
     return None
 
@@ -321,13 +324,13 @@ def handle(ev):
             for d,k,mn in ex: exmap.setdefault(d,[]).append(f"{k}{mn:.0f}分")
             days=sorted(set([r[0] for r in rows])|set(exmap))
             mealmap={r[0]:(r[1],r[2]) for r in rows}
-            lines=["📊 近7天完整狀況 (Weekly)"]
+            lines=["📊 近 7 天週報\n"]
             for d in days:
                 k,p=mealmap.get(d,(0,0))
-                lines.append(f"{d}：{k:.0f}kcal 蛋白質(Protein){p:.0f}g｜運動 {'、'.join(exmap.get(d,['無']))}")
+                lines.append(f"{d[5:]}\n　熱量 {k:.0f} kcal｜蛋白質 {p:.0f}g\n　運動 {'、'.join(exmap.get(d,['無']))}\n")
             total_min=sum(mn for _,_,mn in ex); ex_days=len(exmap)
             avg_p=sum(r[2] for r in rows)/max(len(rows),1)
-            lines.append(f"本週運動 {ex_days} 天共 {total_min:.0f} 分鐘；平均蛋白質(Protein) {avg_p:.0f}g/天")
+            lines.append(f"【本週彙總】\n運動 {ex_days} 天共 {total_min:.0f} 分鐘\n平均蛋白質 {avg_p:.0f}g/天\n")
             if ex_days<3: lines.append("建議：運動天數偏少，先以每週3天、每次30分鐘為目標。")
             elif total_min>=150: lines.append("建議：運動量達標（每週150分鐘），注意蛋白質與休息。")
             else: lines.append("建議：運動習慣不錯，再拉長每次時間往每週150分鐘靠近。")
@@ -350,7 +353,7 @@ def handle(ev):
                     f"目標{ib.get('goal','增肌減脂')}，訓練量{ib.get('activity','中')}，難度{ib.get('level','初階')}。"
                     f"近期運動紀錄：{ex or '無'}。今日蛋白質已吃{p:.0f}/{pt}g。"
                     f"今天{date.today()}。依紀錄判斷今天該練什麼、哪個部位較少練需加強，給今日課表：暖身、4-5個動作含組數次數、休息、有氧建議、蛋白質提醒。"
-                    "動作可參考重訓圖鑑 https://drchangray.com/strength-atlas 。繁體中文條列加空行，不要JSON。疼痛就停提醒一句。")
+                    "繁體中文，不要開場白不要自我介紹，全文600字內。格式：🏋今日重點一句空行，【暖身】【課表】【有氧】【蛋白質】分段，動作一行一個含組數，段落間空行，禁用markdown符號如*或#。最後一句疼痛就停，附圖鑑連結 https://drchangray.com/strength-atlas")
             txt=llm_text(prompt)
             reply(token,txt or workout(user)); return
         if text=="有氧": reply(token,workout(user,"有氧")); return
@@ -365,7 +368,7 @@ def handle(ev):
                     f"近期常吃：{'、'.join(r[0][:20] for r in recent) or '無紀錄'}。"
                     f"今天日期{date.today()}，依日期變化菜色不要每天一樣。給3道補足缺口的食譜建議，"
                     "優先用使用者常吃的食材類型、變化烹調方式。每道含名稱、食材克數、蛋白質與熱量估算、1句做法。"
-                    "繁體中文，條列加空行，不要JSON。")
+                    "繁體中文，不要開場白不要自我介紹，全文600字內。格式：🍳標題空行，每道用【菜名】開頭，食材、營養、做法各一行，段落間空行，禁用markdown符號如*或#。")
             txt=llm_text(prompt)
             reply(token,(txt or "🍳 補蛋白建議\n\n・雞胸 150g＋毛豆 100g\n　蛋白質約 50g")+"\n\n"+advice(user)); return
         est=llm_estimate(text=text)
