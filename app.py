@@ -91,7 +91,7 @@ def estimate_text(text):
             kcal+=k*n; p+=pr*n; c+=ca*n; f+=fa*n; hits.append(f"{name}×{n:g}")
     return (kcal,p,c,f,hits) if hits else None
 
-PROMPT=('逐項計算這餐營養：先在心裡逐一估算每樣食物的熱量與蛋白質再加總，不可漏算任何一項，'
+PROMPT=('先判斷圖片類型：若是運動App截圖（Apple健身/Nike Run/Keep等，含運動時間、距離、卡路里），只回JSON {"type":"exercise","kind":"項目","minutes":分鐘數字,"kcal":數字,"date":"YYYY-MM-DD或空"}。否則逐項計算這餐營養：先在心裡逐一估算每樣食物的熱量與蛋白質再加總，不可漏算任何一項，'
 '尤其肉類（帶皮雞腿肉每100g約190kcal蛋白質19g脂肪12g、雞胸117kcal蛋白質23g、板豆腐96kcal蛋白質10g、'
 '雞蛋每顆約75kcal蛋白質7g、熟飯每100g約150kcal、豆漿每100ml約35kcal蛋白質3.6g、燙青菜每100g約30kcal）。'
 '克數以標籤或使用者寫的為準（未註明生熟以熟重計）。加總後檢查 kcal 應約等於 蛋白質*4+碳水*4+脂肪*9。'
@@ -228,6 +228,10 @@ def handle(ev):
             print("IMG ERR",e,detail); reply(token,"照片辨識暫時忙碌中，請稍後再傳一次，或補一句文字（例：雞胸150g 白飯1碗）我馬上算。"); return
         if not est:
             reply(token,"收到照片了！目前沒設定影像辨識金鑰，請補一句文字（例：雞胸1份 白飯1碗），我馬上算。"); return
+        if est.get("type")=="exercise":
+            d=est.get("date") or str(date.today())
+            c=db(); c.execute("INSERT INTO exercise(user,day,kind,minutes) VALUES(?,?,?,?)",(user,d,est.get("kind","運動"),float(est.get("minutes",0)))); c.commit(); c.close()
+            reply(token,f"🏃 已從截圖記錄運動\n\n日期：{d}\n項目：{est.get('kind','運動')}\n時間：{est.get('minutes',0):.0f} 分鐘\n消耗：{est.get('kcal',0):.0f} kcal\n\n傳「週報」可查看彙總。"); return
         kcal,p,carb,fat,items=est["kcal"],est["protein"],est["carb"],est["fat"],est.get("items","照片餐點")
         c=db(); c.execute("INSERT INTO imghash VALUES(?,?,?)",(user,h,str(date.today()))); c.commit(); c.close()
     elif msg["type"]=="text":
@@ -262,8 +266,8 @@ def handle(ev):
             c.execute("INSERT OR REPLACE INTO inbody VALUES(?,?)",(user,json.dumps(ib))); c.commit(); c.close()
             reply(token,f"運動難度已設為{m.group(1)}，之後「運動」建議會依此調整。"); return
         if text in ("今日","今天","進度"): reply(token,advice(user)); return
-        if text in ("幫助","help","指令"):
-            reply(token,"用法：\n1) 群組 @我 + 食物文字（例：雞胸1份 白飯1碗 雞蛋2顆）\n2) 直接傳餐點照片\n3) 設定：inbody 體重70 骨骼肌32 體脂18 目標增肌\n4) 查進度：今日"); return
+        if text in ("幫助","help","指令","說明","怎麼用"):
+            reply(token,'📖 使用說明\n\n【記錄飲食】\n・傳餐點照片\n・傳文字：雞胸150g 白飯1碗\n・補登：昨天吃了雞胸150g\n\u3000或 12/22 雞胸150g\n\n【修正】\n・點圖卡「修正這餐」複製改克數\n・改 #編號 紫米飯80g 其他不變\n・刪 #編號／全數刪除\n・重新計算：清除照片去重\n\n【查詢】\n・今日／食譜／週報\n・傳日期：2026-12-22\n\n【運動】\n・運動：今日個人化課表\n・運動紀錄 重訓60分鐘\n・補登：運動紀錄 12/22 羽球90分鐘\n\n【其他】\n・建議食譜／個人設定\n・體重 50.5\n・選單'); return
         import datetime as _dt
         m=re.match(r"(?:改|加|刪項目|移除項目)\s*#?(\d+)\s+(.+)",text)
         if m:
@@ -340,10 +344,13 @@ def handle(ev):
             c=db(); c.execute("INSERT INTO weights VALUES(?,?,?,?,?)",(user,str(date.today()),float(m.group(1)),None,None)); c.commit()
             rows=c.execute("SELECT day,weight FROM weights WHERE user=? ORDER BY day DESC LIMIT 7",(user,)).fetchall(); c.close()
             reply(token,"⚖ 體重紀錄\n\n"+"\n".join(f"{d}：{w}kg" for d,w in rows)); return
-        m=re.match(r"(?:運動紀錄|紀錄運動)\s*(\S+?)\s*(\d+)\s*分鐘?",text)
+        m=re.match(r"(?:運動紀錄|紀錄運動)\s*(?:(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2})\s*)?(\S+?)\s*(\d+)\s*分鐘?",text)
         if m:
-            c=db(); c.execute("INSERT INTO exercise(user,day,kind,minutes) VALUES(?,?,?,?)",(user,str(date.today()),m.group(1),float(m.group(2)))); c.commit(); c.close()
-            reply(token,f"已記錄運動 (Exercise)：{m.group(1)} {m.group(2)}分鐘\n"+advice(user)); return
+            d=m.group(1)
+            if d and "/" in d: d=f"{date.today().year}-{int(d.split('/')[0]):02d}-{int(d.split('/')[1]):02d}"
+            d=d or str(date.today())
+            c=db(); c.execute("INSERT INTO exercise(user,day,kind,minutes) VALUES(?,?,?,?)",(user,d,m.group(2),float(m.group(3)))); c.commit(); c.close()
+            reply(token,f"🏃 已記錄運動\n\n日期：{d}\n項目：{m.group(2)}\n時間：{m.group(3)} 分鐘\n\n傳「週報」可查看彙總。"); return
         if text in ("運動","今日運動"):
             c=db(); ex=c.execute("SELECT day,kind,minutes FROM exercise WHERE user=? ORDER BY day DESC LIMIT 7",(user,)).fetchall()
             row=c.execute("SELECT data FROM inbody WHERE user=?",(user,)).fetchone(); c.close()
@@ -371,6 +378,16 @@ def handle(ev):
                     "繁體中文，不要開場白不要自我介紹，全文600字內。格式：🍳標題空行，每道用【菜名】開頭，食材、營養、做法各一行，段落間空行，禁用markdown符號如*或#。")
             txt=llm_text(prompt)
             reply(token,(txt or "🍳 補蛋白建議\n\n・雞胸 150g＋毛豆 100g\n　蛋白質約 50g")+"\n\n"+advice(user)); return
+        meal_day=str(date.today())
+        dm=re.match(r"(昨天|前天|\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2})\s*(?:吃了?|的)?\s*(.+)",text,re.S)
+        if dm:
+            from datetime import timedelta
+            d=dm.group(1)
+            if d=="昨天": meal_day=str(date.today()-timedelta(days=1))
+            elif d=="前天": meal_day=str(date.today()-timedelta(days=2))
+            elif "/" in d: meal_day=f"{date.today().year}-{int(d.split('/')[0]):02d}-{int(d.split('/')[1]):02d}"
+            else: meal_day=d
+            text=dm.group(2)
         est=llm_estimate(text=text)
         if est: kcal,p,carb,fat,items=est["kcal"],est["protein"],est["carb"],est["fat"],est.get("items",text)
         else:
@@ -385,7 +402,7 @@ def handle(ev):
             overlap=sum(1 for k in keys if k in items and k in (last[1] or ""))
             if overlap>=3 and abs(kcal-last[2])<=max(120,last[2]*0.3):
                 reply(token,f"這張看起來和剛才那餐（#{last[0]} {last[1]}）是同一餐，已去重不重複記錄。若是新的一餐，傳「改 #{last[0]} ...」或先刪掉舊的。"); return
-    c=db(); cur=c.execute("INSERT INTO meals(user,day,kcal,p,c,f,note) VALUES(?,?,?,?,?,?,?)",(user,str(date.today()),kcal,p,carb,fat,items)); meal_id=cur.lastrowid; c.commit(); c.close()
+    c=db(); cur=c.execute("INSERT INTO meals(user,day,kcal,p,c,f,note) VALUES(?,?,?,?,?,?,?)",(user,globals().get("meal_day",str(date.today())) if False else (meal_day if "meal_day" in dir() else str(date.today())),kcal,p,carb,fat,items)); meal_id=cur.lastrowid; c.commit(); c.close()
     try: reply_flex(token, f"{items} {kcal:.0f}kcal 蛋白質(Protein){p:.0f}g", meal_card(meal_id,items,kcal,p,carb,fat,extra,today=(*today_totals(user),*daily_targets(user))))
     except Exception: reply(token,f"🍽 {items} #{meal_id}\n{kcal:.0f} kcal 蛋白質(Protein) {p:.0f}g 碳水(Carbs) {carb:.0f}g 脂肪(Fat) {fat:.0f}g\n"+advice(user))
 
