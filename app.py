@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 SECRET = os.environ.get("LINE_CHANNEL_SECRET", "")
 TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 OPENAI_KEY = os.environ.get("OPENAI_API_KEY", "")
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
 DB = os.path.join(os.path.dirname(__file__), "bot.db")
 
 # 常見食物每份估算 (熱量kcal, 蛋白質g, 碳水g, 脂肪g)
