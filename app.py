@@ -100,7 +100,12 @@ def llm_estimate(text=None, image_b64=None):
         req=urllib.request.Request(
           f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={GEMINI_KEY}",
           data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
-        out=json.load(urllib.request.urlopen(req,timeout=60))
+        import time as _t
+        for _i in range(3):
+            try: out=json.load(urllib.request.urlopen(req,timeout=60)); break
+            except Exception as e:
+                if getattr(e,"code",0) in (429,503) and _i<2: _t.sleep(3); continue
+                raise
         txt=out["candidates"][0]["content"]["parts"][0]["text"]
         return json.loads(txt[txt.index("{"):txt.rindex("}")+1])
     if not OPENAI_KEY: return None
@@ -154,8 +159,8 @@ def handle(ev):
         user=ev["source"].get("userId","unknown"); data=ev["postback"]["data"]; token=ev["replyToken"]
         act,mid=data.split(":")
         if act=="deleteall":
-            c=db(); c.execute("DELETE FROM meals WHERE user=? AND day=?",(user,str(date.today()))); c.commit(); c.close()
-            reply(token,"今日餐點已全部刪除。\n"+advice(user)); return
+            c=db(); c.execute("DELETE FROM meals WHERE user=? AND day=?",(user,str(date.today()))); c.execute("DELETE FROM imghash WHERE user=? AND day=?",(user,str(date.today()))); c.commit(); c.close()
+            reply(token,"今日餐點已全部刪除。\n\n"+advice(user)); return
         if act=="delete":
             c=db(); c.execute("DELETE FROM meals WHERE id=? AND user=?",(mid,user)); c.commit(); c.close()
             reply(token,f"已移除餐點 #{mid}。\n"+advice(user))
@@ -180,17 +185,18 @@ def handle(ev):
         c=db(); c.execute("CREATE TABLE IF NOT EXISTS imghash(user TEXT, h TEXT, day TEXT)")
         dup=c.execute("SELECT 1 FROM imghash WHERE user=? AND h=? AND day=?",(user,h,str(date.today()))).fetchone()
         if dup: c.close(); reply(token,"這張照片今天已記錄過，不重複計算。"); return
-        c.execute("INSERT INTO imghash VALUES(?,?,?)",(user,h,str(date.today()))); c.commit(); c.close()
+        c.close()
         try: est=llm_estimate(image_b64=img)
         except Exception as e:
             detail=""
             if hasattr(e,"read"):
                 try: detail=e.read().decode()[:300]
                 except Exception: pass
-            print("IMG ERR",e,detail); reply(token,f"照片辨識失敗（{e}）{detail}，請補一句文字我馬上算。"); return
+            print("IMG ERR",e,detail); reply(token,"照片辨識暫時忙碌中，請稍後再傳一次，或補一句文字（例：雞胸150g 白飯1碗）我馬上算。"); return
         if not est:
             reply(token,"收到照片了！目前沒設定影像辨識金鑰，請補一句文字（例：雞胸1份 白飯1碗），我馬上算。"); return
         kcal,p,carb,fat,items=est["kcal"],est["protein"],est["carb"],est["fat"],est.get("items","照片餐點")
+        c=db(); c.execute("INSERT INTO imghash VALUES(?,?,?)",(user,h,str(date.today()))); c.commit(); c.close()
     elif msg["type"]=="text":
         text=re.sub(r"@\S+","",msg["text"]).strip()
         if text.lower().startswith("inbody"):
@@ -210,12 +216,12 @@ def handle(ev):
             c=db(); row=c.execute("SELECT data FROM inbody WHERE user=?",(user,)).fetchone()
             w=c.execute("SELECT day,weight FROM weights WHERE user=? ORDER BY day DESC LIMIT 3",(user,)).fetchall(); c.close()
             ib=json.loads(row[0]) if row else {}
-            reply(token,"⚙ 個人設定 (Profile)\n"
-              f"體重：{ib.get('weight','未設定')}kg｜骨骼肌：{ib.get('muscle','未設定')}kg｜體脂：{ib.get('fat_pct','未設定')}%\n"
-              f"性別：{ib.get('gender','未設定')}｜身高：{ib.get('height','未設定')}cm｜生日：{ib.get('birth','未設定')}｜目標：{ib.get('goal','未設定')}｜運動難度：{ib.get('level','初階')}｜訓練量：{ib.get('activity','中')}\n"
-              +("近期體重："+"、".join(f"{d} {x}kg" for d,x in w)+"\n" if w else "")
-              +"修改身體資料：inbody 體重70 骨骼肌32 體脂18 目標增肌\n"
-              +"修改運動難度：傳「難度初階」「難度中階」或「難度進階」\n記錄體重：體重 70.5"); return
+            reply(token,"⚙ 個人設定\n\n"
+              f"性別：{ib.get('gender','未設定')}\n身高：{ib.get('height','未設定')} cm\n生日：{ib.get('birth','未設定')}\n\n"
+              f"體重：{ib.get('weight','未設定')} kg\n骨骼肌：{ib.get('muscle','未設定')} kg\n體脂：{ib.get('fat_pct','未設定')} %\n\n"
+              f"目標：{ib.get('goal','未設定')}\n訓練量：{ib.get('activity','中')}\n運動難度：{ib.get('level','初階')}\n\n"
+              +("近期體重\n"+"\n".join(f"・{d}　{x} kg" for d,x in w)+"\n\n" if w else "")
+              +"【修改方式】\n傳一句即可，例如：\ninbody 體重50 身高160 生日1997/12/3 骨骼肌19 體脂25 目標增肌減脂 女生 訓練量中\n\n記錄體重：體重 50.5"); return
         m=re.match(r"難度(初階|中階|進階)",text)
         if m:
             c=db(); row=c.execute("SELECT data FROM inbody WHERE user=?",(user,)).fetchone()
@@ -233,9 +239,12 @@ def handle(ev):
                 kcal,p,carb,fat,hits=r
                 c=db(); c.execute("UPDATE meals SET kcal=?,p=?,c=?,f=?,note=? WHERE id=? AND user=?",(kcal,p,carb,fat,"、".join(hits),m.group(1),user)); c.commit(); c.close()
                 reply(token,f"已修正 #{m.group(1)}：{kcal:.0f} kcal 蛋白質(Protein) {p:.0f}g\n"+advice(user)); return
+        if text in ("重新計算","清除去重"):
+            c=db(); c.execute("DELETE FROM imghash WHERE user=?",(user,)); c.commit(); c.close()
+            reply(token,"已清除照片去重紀錄，同一張照片可以重新傳了。"); return
         if text in ("全數刪除","全部刪除","清空今日"):
-            c=db(); c.execute("DELETE FROM meals WHERE user=? AND day=?",(user,str(date.today()))); c.commit(); c.close()
-            reply(token,"今日餐點已全部刪除。\n"+advice(user)); return
+            c=db(); c.execute("DELETE FROM meals WHERE user=? AND day=?",(user,str(date.today()))); c.execute("DELETE FROM imghash WHERE user=? AND day=?",(user,str(date.today()))); c.commit(); c.close()
+            reply(token,"今日餐點已全部刪除。\n\n"+advice(user)); return
         if text.startswith("刪"):
             ids=re.findall(r"#?(\d+)",text)
             if ids:
@@ -244,7 +253,7 @@ def handle(ev):
                 c.commit(); c.close()
                 reply(token,f"已刪除 {len(ids)} 餐。\n"+advice(user)); return
         if text in ("menu","選單","功能"):
-            reply(token,"📋 功能選單 (Menu)\n・今日：今日進度\n・食譜：今日食譜（也可傳日期 2026-12-24）\n・週報：近7天彙總\n・體重 70.5：記錄體重\n・inbody 體重70 骨骼肌32 體脂18 目標增肌\n・建議食譜：依蛋白質缺口推薦\n・運動／有氧／重訓：當日建議\n・運動紀錄 跑步30分鐘：記錄運動（難度在 inbody 設定加 初階/中階/進階）\n・改 #編號 內容／刪 #編號"); return
+            reply(token,"📋 功能選單\n\n【紀錄】\n・傳餐點照片或文字：計算營養\n・運動紀錄 跑步30分鐘\n・體重 50.5\n\n【查詢】\n・今日：今日進度\n・食譜：今日餐點（可點按鈕刪除）\n・週報：近 7 天彙總\n\n【設定】\n・個人設定\n・建議食譜\n・運動／有氧／重訓"); return
         if text in ("食譜","每日食譜"):
             c=db(); rows=c.execute("SELECT id,note,kcal,p FROM meals WHERE user=? AND day=? ORDER BY id",(user,str(date.today()))).fetchall(); c.close()
             if not rows: reply(token,"今天還沒有餐點紀錄，傳照片或文字我就幫你算。"); return
@@ -282,7 +291,7 @@ def handle(ev):
         if m:
             c=db(); c.execute("INSERT INTO weights VALUES(?,?,?,?,?)",(user,str(date.today()),float(m.group(1)),None,None)); c.commit()
             rows=c.execute("SELECT day,weight FROM weights WHERE user=? ORDER BY day DESC LIMIT 7",(user,)).fetchall(); c.close()
-            reply(token,"體重紀錄 (Weight)\n"+"\n".join(f"{d}：{w}kg" for d,w in rows)); return
+            reply(token,"⚖ 體重紀錄\n\n"+"\n".join(f"{d}：{w}kg" for d,w in rows)); return
         m=re.match(r"(?:運動紀錄|紀錄運動)\s*(\S+?)\s*(\d+)\s*分鐘?",text)
         if m:
             c=db(); c.execute("INSERT INTO exercise(user,day,kind,minutes) VALUES(?,?,?,?)",(user,str(date.today()),m.group(1),float(m.group(2)))); c.commit(); c.close()
@@ -291,7 +300,7 @@ def handle(ev):
         if text=="有氧": reply(token,workout(user,"有氧")); return
         if text=="重訓": reply(token,workout(user,"重訓")); return
         if text=="建議食譜":
-            reply(token,"🍳 補蛋白建議 (Recipe ideas)\n・雞胸150g＋毛豆100g：蛋白質約50g\n・希臘優格＋蛋白粉1份：約41g\n・豆腐150g＋雞蛋2顆＋豆漿300ml：約37g\n"+advice(user)); return
+            reply(token,"🍳 補蛋白建議\n\n・雞胸 150g＋毛豆 100g\n　蛋白質約 50g\n\n・希臘優格＋蛋白粉 1 份\n　蛋白質約 41g\n\n・豆腐 150g＋雞蛋 2 顆＋豆漿 300ml\n　蛋白質約 37g\n\n"+advice(user)); return
         est=llm_estimate(text=text)
         if est: kcal,p,carb,fat,items=est["kcal"],est["protein"],est["carb"],est["fat"],est.get("items",text)
         else:
