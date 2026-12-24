@@ -277,6 +277,19 @@ def handle(ev):
             ib=json.loads(row[0]) if row else {}; ib["level"]=m.group(1)
             c.execute("INSERT OR REPLACE INTO inbody VALUES(?,?)",(user,json.dumps(ib))); c.commit(); c.close()
             reply(token,f"運動難度已設為{m.group(1)}，之後「運動」建議會依此調整。"); return
+        m=re.match(r"(?i)tdee\s*(\d+)?",text)
+        if m:
+            c=db(); row=c.execute("SELECT data FROM inbody WHERE user=?",(user,)).fetchone()
+            ib=json.loads(row[0]) if row else {}
+            if m.group(1):
+                ib["tdee"]=int(m.group(1)); c.execute("INSERT OR REPLACE INTO inbody VALUES(?,?)",(user,json.dumps(ib))); c.commit()
+            c.close()
+            kt,pt,ct,ft=daily_targets(user)
+            reply(token,f"🔥 TDEE 與每日目標\n\n每日熱量目標：{kt} kcal"+("（手動設定）" if ib.get("tdee") else "（依身高年齡體重訓練量估算，增肌減脂已扣100）")+
+                  f"\n蛋白質：{pt}g\n碳水：{ct}g\n脂肪：{ft}g\n\n手動設定：傳「TDEE 1800」\n恢復自動：傳「TDEE 0」" if m.group(1)!="0" else "已恢復自動估算。")
+            if m.group(1)=="0":
+                ib.pop("tdee",None); c=db(); c.execute("INSERT OR REPLACE INTO inbody VALUES(?,?)",(user,json.dumps(ib))); c.commit(); c.close()
+            return
         if text in ("今日","今天","進度"): reply(token,advice(user)); return
         if text in ("幫助","help","指令","說明","怎麼用"):
             reply(token,'📖 使用說明\n\n【記錄飲食】\n・傳餐點照片\n・傳文字：雞胸150g 白飯1碗\n・補登：昨天吃了雞胸150g\n\u3000或 12/22 雞胸150g\n\n【修正】\n・點圖卡「修正這餐」複製改克數\n・改 #編號 紫米飯80g 其他不變\n・刪 #編號／全數刪除\n・重新計算：清除照片去重\n\n【查詢】\n・今日／食譜／週報\n・傳日期：2026-12-22\n\n【運動】\n・運動：今日個人化課表\n・運動紀錄 重訓60分鐘\n・補登：運動紀錄 12/22 羽球90分鐘\n\n【其他】\n・建議食譜／個人設定\n・體重 50.5\n・選單'); return
@@ -469,7 +482,8 @@ def daily_targets(user):
         kcal_t=int(bmr*{"低":1.3,"中":1.45,"高":1.6}.get(act,1.45))
     else:
         kcal_t=int(w*{"低":30,"中":33,"高":36}.get(act,33))
-    if ib.get("goal") in ("減脂","增肌減脂"): kcal_t-=100
+    if ib.get("tdee"): kcal_t=int(ib["tdee"])
+    elif ib.get("goal") in ("減脂","增肌減脂"): kcal_t-=100
     p_t=protein_target(ib) if ib else 90
     fat_t=int(kcal_t*0.28/9); carb_t=int((kcal_t-p_t*4-fat_t*9)/4)
     return kcal_t,p_t,carb_t,fat_t
