@@ -159,7 +159,11 @@ def handle(ev):
     if msg["type"]=="image":
         try: est=llm_estimate(image_b64=download_image(msg["id"]))
         except Exception as e:
-            print("IMG ERR",e); reply(token,f"照片辨識失敗（{type(e).__name__}），請補一句文字我馬上算，或稍後再傳一次。"); return
+            detail=""
+            if hasattr(e,"read"):
+                try: detail=e.read().decode()[:300]
+                except Exception: pass
+            print("IMG ERR",e,detail); reply(token,f"照片辨識失敗（{e}）{detail}，請補一句文字我馬上算。"); return
         if not est:
             reply(token,"收到照片了！目前沒設定影像辨識金鑰，請補一句文字（例：雞胸1份 白飯1碗），我馬上算。"); return
         kcal,p,carb,fat,items=est["kcal"],est["protein"],est["carb"],est["fat"],est.get("items","照片餐點")
