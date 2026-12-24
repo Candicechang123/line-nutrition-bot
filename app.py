@@ -344,13 +344,16 @@ def handle(ev):
             c=db(); c.execute("INSERT INTO weights VALUES(?,?,?,?,?)",(user,str(date.today()),float(m.group(1)),None,None)); c.commit()
             rows=c.execute("SELECT day,weight FROM weights WHERE user=? ORDER BY day DESC LIMIT 7",(user,)).fetchall(); c.close()
             reply(token,"⚖ 體重紀錄\n\n"+"\n".join(f"{d}：{w}kg" for d,w in rows)); return
-        m=re.match(r"(?:運動紀錄|紀錄運動)\s*(?:(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2})\s*)?(\S+?)\s*(\d+)\s*分鐘?",text)
-        if m:
-            d=m.group(1)
+        if text.startswith(("運動紀錄","紀錄運動")):
+            rest=re.sub(r"^(運動紀錄|紀錄運動)\s*","",text)
+            dm=re.search(r"(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2})",rest)
+            d=dm.group(1) if dm else None
             if d and "/" in d: d=f"{date.today().year}-{int(d.split('/')[0]):02d}-{int(d.split('/')[1]):02d}"
             d=d or str(date.today())
-            c=db(); c.execute("INSERT INTO exercise(user,day,kind,minutes) VALUES(?,?,?,?)",(user,d,m.group(2),float(m.group(3)))); c.commit(); c.close()
-            reply(token,f"🏃 已記錄運動\n\n日期：{d}\n項目：{m.group(2)}\n時間：{m.group(3)} 分鐘\n\n傳「週報」可查看彙總。"); return
+            mm=re.search(r"(\d+)\s*分鐘",rest); minutes=float(mm.group(1)) if mm else 0
+            kind=re.sub(r"(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}|\d+\s*分鐘)","",rest).strip() or "運動"
+            c=db(); c.execute("INSERT INTO exercise(user,day,kind,minutes) VALUES(?,?,?,?)",(user,d,kind,minutes)); c.commit(); c.close()
+            reply(token,f"🏃 已記錄運動\n\n日期：{d}\n項目：{kind}\n時間：{minutes:.0f} 分鐘\n\n傳「週報」可查看彙總。"); return
         if text in ("運動","今日運動"):
             c=db(); ex=c.execute("SELECT day,kind,minutes FROM exercise WHERE user=? ORDER BY day DESC LIMIT 7",(user,)).fetchall()
             row=c.execute("SELECT data FROM inbody WHERE user=?",(user,)).fetchone(); c.close()
