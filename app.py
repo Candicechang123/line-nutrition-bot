@@ -189,6 +189,9 @@ def handle(ev):
                 try: reply_flex(token,f"份量已調整 #{mid}",meal_card(int(mid),note,k,p,carb,fat,today=(*today_totals(user),*daily_targets(user))))
                 except Exception: reply(token,f"份量已調整 #{mid}：{k:.0f} kcal\n\n"+advice(user))
             return
+        if act=="delex":
+            c=db(); c.execute("DELETE FROM exercise WHERE id=? AND user=?",(mid,user)); c.commit(); c.close()
+            reply(token,f"已刪除運動紀錄 #{mid}。"); return
         if act=="deleteall":
             c=db(); c.execute("DELETE FROM meals WHERE user=? AND day=?",(user,str(date.today()))); c.execute("DELETE FROM imghash WHERE user=? AND day=?",(user,str(date.today()))); c.commit(); c.close()
             reply(token,"今日餐點已全部刪除。\n\n"+advice(user)); return
@@ -344,6 +347,17 @@ def handle(ev):
             c=db(); c.execute("INSERT INTO weights VALUES(?,?,?,?,?)",(user,str(date.today()),float(m.group(1)),None,None)); c.commit()
             rows=c.execute("SELECT day,weight FROM weights WHERE user=? ORDER BY day DESC LIMIT 7",(user,)).fetchall(); c.close()
             reply(token,"⚖ 體重紀錄\n\n"+"\n".join(f"{d}：{w}kg" for d,w in rows)); return
+        if text in ("運動清單","查運動","運動紀錄查詢"):
+            c=db(); rows=c.execute("SELECT id,day,kind,minutes FROM exercise WHERE user=? ORDER BY day DESC,id DESC LIMIT 10",(user,)).fetchall(); c.close()
+            if not rows: reply(token,"還沒有運動紀錄。"); return
+            contents=[{"type":"text","text":"🏃 近期運動紀錄","weight":"bold","size":"lg"}]
+            for i,d,k,mn in rows:
+                contents.append({"type":"box","layout":"vertical","spacing":"xs","contents":[
+                  {"type":"text","text":f"#{i} {d[5:]} {k} {mn:.0f}分鐘","size":"sm","wrap":True},
+                  {"type":"button","style":"secondary","height":"sm","action":{"type":"postback","label":f"刪除 #{i}","data":f"delex:{i}","displayText":f"刪除運動 #{i}"}}]})
+            try: reply_flex(token,"運動紀錄",{"type":"bubble","body":{"type":"box","layout":"vertical","spacing":"md","contents":contents}})
+            except Exception: reply(token,"\n".join(f"#{i} {d} {k} {mn:.0f}分鐘" for i,d,k,mn in rows))
+            return
         if text.startswith(("運動紀錄","紀錄運動")):
             rest=re.sub(r"^(運動紀錄|紀錄運動)\s*","",text)
             dm=re.search(r"(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2})",rest)
