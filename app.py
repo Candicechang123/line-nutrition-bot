@@ -4,7 +4,11 @@
 選用：OPENAI_API_KEY（照片辨識與食物估算；沒設定時用內建食物表估算文字，照片會請使用者補文字）
 """
 import base64, hashlib, hmac, json, os, re, sqlite3, urllib.request
-from datetime import date
+from datetime import date, datetime, timezone, timedelta
+class _TWDate(date):
+    @classmethod
+    def today(cls): return (datetime.now(timezone.utc)+timedelta(hours=8)).date()
+date=_TWDate
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 SECRET = os.environ.get("LINE_CHANNEL_SECRET", "")
@@ -347,6 +351,14 @@ def handle(ev):
             c=db(); c.execute("INSERT INTO weights VALUES(?,?,?,?,?)",(user,str(date.today()),float(m.group(1)),None,None)); c.commit()
             rows=c.execute("SELECT day,weight FROM weights WHERE user=? ORDER BY day DESC LIMIT 7",(user,)).fetchall(); c.close()
             reply(token,"⚖ 體重紀錄\n\n"+"\n".join(f"{d}：{w}kg" for d,w in rows)); return
+        m=re.match(r"改運動\s*#?(\d+)\s+(.+)",text)
+        if m:
+            rest=m.group(2); mm=re.search(r"(\d+)\s*分鐘",rest)
+            kind=re.sub(r"\d+\s*分鐘","",rest).strip()
+            c=db()
+            if mm: c.execute("UPDATE exercise SET minutes=? WHERE id=? AND user=?",(float(mm.group(1)),m.group(1),user))
+            if kind: c.execute("UPDATE exercise SET kind=? WHERE id=? AND user=?",(kind,m.group(1),user))
+            c.commit(); c.close(); reply(token,f"已修改運動紀錄 #{m.group(1)}。傳「運動清單」查看。"); return
         if text in ("運動清單","查運動","運動紀錄查詢"):
             c=db(); rows=c.execute("SELECT id,day,kind,minutes FROM exercise WHERE user=? ORDER BY day DESC,id DESC LIMIT 10",(user,)).fetchall(); c.close()
             if not rows: reply(token,"還沒有運動紀錄。"); return
@@ -435,7 +447,11 @@ def daily_targets(user):
     ib=json.loads(row[0]) if row else {}
     w=ib.get("weight",60); act=ib.get("activity","中")
     if ib.get("height") and ib.get("birth"):
-        from datetime import date as _d
+        from datetime import date, datetime, timezone, timedelta
+class _TWDate(date):
+    @classmethod
+    def today(cls): return (datetime.now(timezone.utc)+timedelta(hours=8)).date()
+date=_TWDate as _d
         b=_d.fromisoformat(ib["birth"]); age=_d.today().year-b.year-((_d.today().month,_d.today().day)<(b.month,b.day))
         bmr=10*w+6.25*ib["height"]-5*age+(5 if ib.get("gender")=="男" else -161)
         kcal_t=int(bmr*{"低":1.3,"中":1.45,"高":1.6}.get(act,1.45))
