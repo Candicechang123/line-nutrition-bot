@@ -97,15 +97,19 @@ def llm_estimate(text=None, image_b64=None):
         parts=[{"text":PROMPT+(text or "估算照片中餐點")}]
         if image_b64: parts.append({"inline_data":{"mime_type":"image/jpeg","data":image_b64}})
         body={"contents":[{"parts":parts}]}
-        req=urllib.request.Request(
-          f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={GEMINI_KEY}",
-          data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
         import time as _t
-        for _i in range(3):
-            try: out=json.load(urllib.request.urlopen(req,timeout=60)); break
+        last=None
+        for model in ("gemini-3.5-flash-lite","gemini-3.5-flash","gemini-flash-latest"):
+            req=urllib.request.Request(
+              f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_KEY}",
+              data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
+            try:
+                out=json.load(urllib.request.urlopen(req,timeout=60)); last=None; break
             except Exception as e:
-                if getattr(e,"code",0) in (429,503) and _i<2: _t.sleep(3); continue
+                last=e
+                if getattr(e,"code",0) in (404,429,503): _t.sleep(2); continue
                 raise
+        if last: raise last
         txt=out["candidates"][0]["content"]["parts"][0]["text"]
         return json.loads(txt[txt.index("{"):txt.rindex("}")+1])
     if not OPENAI_KEY: return None
