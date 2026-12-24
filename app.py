@@ -91,7 +91,7 @@ def estimate_text(text):
             kcal+=k*n; p+=pr*n; c+=ca*n; f+=fa*n; hits.append(f"{name}×{n:g}")
     return (kcal,p,c,f,hits) if hits else None
 
-PROMPT='估算這餐營養，只回JSON: {"kcal":數字,"protein":克,"carb":克,"fat":克,"items":"食物清單含克數"}。'
+PROMPT='估算這餐營養，只回JSON: {"kcal":數字,"protein":克,"carb":克,"starch":澱粉克,"fat":克,"fiber":膳食纖維克,"confidence":"高/中/低","items":"食物清單含克數"}。照片有克數標籤時以標籤為準。'
 def llm_estimate(text=None, image_b64=None):
     if GEMINI_KEY:
         parts=[{"text":PROMPT+(text or "估算照片中餐點")}]
@@ -122,6 +122,14 @@ def reply(token, text):
         headers={"Authorization":f"Bearer {TOKEN}","Content-Type":"application/json"})
     urllib.request.urlopen(req,timeout=30)
 
+def loading(user):
+    try:
+        req=urllib.request.Request("https://api.line.me/v2/bot/chat/loading/start",
+            data=json.dumps({"chatId":user,"loadingSeconds":20}).encode(),
+            headers={"Authorization":f"Bearer {TOKEN}","Content-Type":"application/json"})
+        urllib.request.urlopen(req,timeout=10)
+    except Exception: pass
+
 def download_image(mid):
     req=urllib.request.Request(f"https://api-data.line.me/v2/bot/message/{mid}/content",
         headers={"Authorization":f"Bearer {TOKEN}"})
@@ -150,6 +158,8 @@ def handle(ev):
         elif act=="edit":
             reply(token,f"請傳修正後內容，格式：改 #{mid} 雞胸150g 白飯1碗")
         return
+    if ev.get("type")=="follow":
+        reply(ev["replyToken"],"歡迎使用凱蒂斯飲控營養！先完成個人設定我才能算你的每日目標，傳一句就可以：\ninbody 體重50 身高160 生日1997/12/3 骨骼肌19 體脂25 目標增肌減脂 女生 訓練量中\n（數字換成你的；目標可選增肌/減脂/增肌減脂/維持，訓練量低/中/高）\n之後傳餐點照片或文字，我就幫你算營養。"); return
     if ev.get("type")!="message": return
     src=ev["source"]; user=src.get("userId","unknown"); msg=ev["message"]; token=ev["replyToken"]
     # 群組/聊天室：只回應有 @ 機器人的訊息；圖片無法@，群組圖片一律處理可改 False
@@ -157,6 +167,7 @@ def handle(ev):
         mentionees=(msg.get("mention") or {}).get("mentionees",[])
         if not any(m.get("isSelf") for m in mentionees): return
     if msg["type"]=="image":
+        loading(user)
         try: est=llm_estimate(image_b64=download_image(msg["id"]))
         except Exception as e:
             detail=""
@@ -177,6 +188,9 @@ def handle(ev):
             ib["level"]=next((g for g in ("初階","中階","進階") if g in text),"初階")
             ib["gender"]="女" if ("女生" in text or "女性" in text) else "男" if ("男生" in text or "男性" in text) else ib.get("gender","未設定")
             ib["activity"]=next((a for a in ("高","中","低") if f"訓練量{a}" in text or f"活動量{a}" in text), ib.get("activity","中"))
+            mh=re.search(r"身高\s*([\d.]+)",text); ib["height"]=float(mh.group(1)) if mh else ib.get("height")
+            mb=re.search(r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})",text)
+            ib["birth"]=f"{mb.group(1)}-{int(mb.group(2)):02d}-{int(mb.group(3)):02d}" if mb else ib.get("birth")
             c=db(); c.execute("INSERT OR REPLACE INTO inbody VALUES(?,?)",(user,json.dumps(ib))); c.commit(); c.close()
             reply(token,f"InBody 已存：體重{ib.get('weight')}kg 骨骼肌{ib.get('muscle')}kg 體脂{ib.get('fat_pct')}% 目標{ib['goal']}\n每日蛋白質目標約 {protein_target(ib)}g（體重×{'2.0' if ib['goal']=='增肌' else '2.2' if ib['goal'] in ('減脂','增肌減脂') else '1.6'}）"); return
         if text in ("個人設定","設定"):
@@ -185,7 +199,7 @@ def handle(ev):
             ib=json.loads(row[0]) if row else {}
             reply(token,"⚙ 個人設定 (Profile)\n"
               f"體重：{ib.get('weight','未設定')}kg｜骨骼肌：{ib.get('muscle','未設定')}kg｜體脂：{ib.get('fat_pct','未設定')}%\n"
-              f"性別：{ib.get('gender','未設定')}｜目標：{ib.get('goal','未設定')}｜運動難度：{ib.get('level','初階')}｜訓練量：{ib.get('activity','中')}\n"
+              f"性別：{ib.get('gender','未設定')}｜身高：{ib.get('height','未設定')}cm｜生日：{ib.get('birth','未設定')}｜目標：{ib.get('goal','未設定')}｜運動難度：{ib.get('level','初階')}｜訓練量：{ib.get('activity','中')}\n"
               +("近期體重："+"、".join(f"{d} {x}kg" for d,x in w)+"\n" if w else "")
               +"修改身體資料：inbody 體重70 骨骼肌32 體脂18 目標增肌\n"
               +"修改運動難度：傳「難度初階」「難度中階」或「難度進階」\n記錄體重：體重 70.5"); return
@@ -253,9 +267,9 @@ def handle(ev):
             r=estimate_text(text)
             if not r: reply(token,"我認不出這餐，換個寫法試試（例：雞胸1份 白飯1碗），或傳照片。"); return
             kcal,p,carb,fat,hits=r; items="、".join(hits)
-    else: return
+    extra=est if isinstance(est,dict) and 'fiber' in est else None
     c=db(); cur=c.execute("INSERT INTO meals(user,day,kcal,p,c,f,note) VALUES(?,?,?,?,?,?,?)",(user,str(date.today()),kcal,p,carb,fat,items)); meal_id=cur.lastrowid; c.commit(); c.close()
-    try: reply_flex(token, f"{items} {kcal:.0f}kcal 蛋白質(Protein){p:.0f}g", meal_card(meal_id,items,kcal,p,carb,fat))
+    try: reply_flex(token, f"{items} {kcal:.0f}kcal 蛋白質(Protein){p:.0f}g", meal_card(meal_id,items,kcal,p,carb,fat,extra,today=(*today_totals(user),*daily_targets(user))))
     except Exception: reply(token,f"🍽 {items} #{meal_id}\n{kcal:.0f} kcal 蛋白質(Protein) {p:.0f}g 碳水(Carbs) {carb:.0f}g 脂肪(Fat) {fat:.0f}g\n"+advice(user))
 
 
@@ -265,7 +279,23 @@ def reply_flex(token, alt, contents):
         headers={"Authorization":f"Bearer {TOKEN}","Content-Type":"application/json"})
     urllib.request.urlopen(req,timeout=30)
 
-def meal_card(meal_id, items, kcal, p, carb, fat):
+def daily_targets(user):
+    c=db(); row=c.execute("SELECT data FROM inbody WHERE user=?",(user,)).fetchone(); c.close()
+    ib=json.loads(row[0]) if row else {}
+    w=ib.get("weight",60); act=ib.get("activity","中")
+    if ib.get("height") and ib.get("birth"):
+        from datetime import date as _d
+        b=_d.fromisoformat(ib["birth"]); age=_d.today().year-b.year-((_d.today().month,_d.today().day)<(b.month,b.day))
+        bmr=10*w+6.25*ib["height"]-5*age+(5 if ib.get("gender")=="男" else -161)
+        kcal_t=int(bmr*{"低":1.3,"中":1.45,"高":1.6}.get(act,1.45))
+    else:
+        kcal_t=int(w*{"低":30,"中":33,"高":36}.get(act,33))
+    if ib.get("goal") in ("減脂","增肌減脂"): kcal_t-=100
+    p_t=protein_target(ib) if ib else 90
+    fat_t=int(kcal_t*0.28/9); carb_t=int((kcal_t-p_t*4-fat_t*9)/4)
+    return kcal_t,p_t,carb_t,fat_t
+
+def meal_card(meal_id, items, kcal, p, carb, fat, extra=None, today=None):
     def row(label, val, color):
         return {"type":"box","layout":"horizontal","contents":[
             {"type":"text","text":label,"size":"sm","color":"#555555"},
@@ -279,6 +309,13 @@ def meal_card(meal_id, items, kcal, p, carb, fat):
         row("蛋白質 (Protein)",f"{p:.0f}g","#2563EB"),
         row("碳水 (Carbs)",f"{carb:.0f}g","#059669"),
         row("脂肪 (Fat)",f"{fat:.0f}g","#DC2626"),
+        *([row("今日熱量 (Today)",f"{today[0]:.0f}/{today[4]} kcal ({today[0]/today[4]*100:.0f}%) 還差{max(today[4]-today[0],0):.0f}","#111111"),
+           row("今日蛋白質 (Protein)",f"{today[1]:.0f}/{today[5]}g ({today[1]/today[5]*100:.0f}%)","#2563EB"),
+           row("今日碳水 (Carbs)",f"{today[2]:.0f}/{today[6]}g ({today[2]/today[6]*100:.0f}%)","#059669"),
+           row("今日脂肪 (Fat)",f"{today[3]:.0f}/{today[7]}g ({today[3]/today[7]*100:.0f}%)","#DC2626")] if today else []),
+        *([row("澱粉 (Starch)",f"{extra['starch']:.0f}g","#D97706"),
+           row("膳食纖維 (Fiber)",f"{extra['fiber']:.0f}g","#7C3AED"),
+           row("估算信心 (Confidence)",str(extra.get("confidence","中")),"#111111")] if extra else []),
         {"type":"separator"}]},
       "footer":{"type":"box","layout":"vertical","spacing":"sm","contents":[
         {"type":"button","style":"primary","color":"#22C55E","action":{"type":"postback","label":"修正這餐","data":f"edit:{meal_id}","displayText":"修正這餐"}},
