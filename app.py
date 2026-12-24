@@ -92,6 +92,18 @@ def estimate_text(text):
     return (kcal,p,c,f,hits) if hits else None
 
 PROMPT='估算這餐營養，只回JSON: {"kcal":數字,"protein":克,"carb":克,"starch":澱粉克,"fat":克,"fiber":膳食纖維克,"confidence":"高/中/低","items":"食物清單含克數"}。照片有克數標籤時以標籤為準。'
+def llm_text(prompt):
+    if not GEMINI_KEY: return None
+    body={"contents":[{"parts":[{"text":prompt}]}]}
+    for model in ("gemini-3.5-flash-lite","gemini-3.5-flash","gemini-flash-latest"):
+        req=urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_KEY}",
+            data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
+        try:
+            out=json.load(urllib.request.urlopen(req,timeout=60))
+            return out["candidates"][0]["content"]["parts"][0]["text"].strip()
+        except Exception: continue
+    return None
+
 def llm_estimate(text=None, image_b64=None):
     if GEMINI_KEY:
         parts=[{"text":PROMPT+(text or "估算照片中餐點")}]
@@ -325,11 +337,33 @@ def handle(ev):
         if m:
             c=db(); c.execute("INSERT INTO exercise(user,day,kind,minutes) VALUES(?,?,?,?)",(user,str(date.today()),m.group(1),float(m.group(2)))); c.commit(); c.close()
             reply(token,f"已記錄運動 (Exercise)：{m.group(1)} {m.group(2)}分鐘\n"+advice(user)); return
-        if text in ("運動","今日運動"): reply(token,workout(user)); return
+        if text in ("運動","今日運動"):
+            c=db(); ex=c.execute("SELECT day,kind,minutes FROM exercise WHERE user=? ORDER BY day DESC LIMIT 7",(user,)).fetchall()
+            row=c.execute("SELECT data FROM inbody WHERE user=?",(user,)).fetchone(); c.close()
+            ib=json.loads(row[0]) if row else {}
+            kcal,p,carb,fat=today_totals(user); kt,pt,ct,ft=daily_targets(user)
+            prompt=(f"你是健身教練。使用者{ib.get('gender','')} {ib.get('weight','')}kg 骨骼肌{ib.get('muscle','')}kg 體脂{ib.get('fat_pct','')}%，"
+                    f"目標{ib.get('goal','增肌減脂')}，訓練量{ib.get('activity','中')}，難度{ib.get('level','初階')}。"
+                    f"近期運動紀錄：{ex or '無'}。今日蛋白質已吃{p:.0f}/{pt}g。"
+                    f"今天{date.today()}。依紀錄判斷今天該練什麼、哪個部位較少練需加強，給今日課表：暖身、4-5個動作含組數次數、休息、有氧建議、蛋白質提醒。"
+                    "動作可參考重訓圖鑑 https://drchangray.com/strength-atlas 。繁體中文條列加空行，不要JSON。疼痛就停提醒一句。")
+            txt=llm_text(prompt)
+            reply(token,txt or workout(user)); return
         if text=="有氧": reply(token,workout(user,"有氧")); return
         if text=="重訓": reply(token,workout(user,"重訓")); return
         if text=="建議食譜":
-            reply(token,"🍳 補蛋白建議\n\n・雞胸 150g＋毛豆 100g\n　蛋白質約 50g\n\n・希臘優格＋蛋白粉 1 份\n　蛋白質約 41g\n\n・豆腐 150g＋雞蛋 2 顆＋豆漿 300ml\n　蛋白質約 37g\n\n"+advice(user)); return
+            c=db(); recent=c.execute("SELECT note FROM meals WHERE user=? ORDER BY id DESC LIMIT 10",(user,)).fetchall()
+            row=c.execute("SELECT data FROM inbody WHERE user=?",(user,)).fetchone(); c.close()
+            ib=json.loads(row[0]) if row else {}
+            kcal,p,carb,fat=today_totals(user); kt,pt,ct,ft=daily_targets(user)
+            prompt=(f"你是營養師。使用者目標{ib.get('goal','增肌減脂')}，今日已吃{kcal:.0f}kcal蛋白質{p:.0f}g，"
+                    f"目標{kt}kcal蛋白質{pt}g，還差熱量{max(kt-kcal,0):.0f}kcal、蛋白質{max(pt-p,0):.0f}g。"
+                    f"近期常吃：{'、'.join(r[0][:20] for r in recent) or '無紀錄'}。"
+                    f"今天日期{date.today()}，依日期變化菜色不要每天一樣。給3道補足缺口的食譜建議，"
+                    "優先用使用者常吃的食材類型、變化烹調方式。每道含名稱、食材克數、蛋白質與熱量估算、1句做法。"
+                    "繁體中文，條列加空行，不要JSON。")
+            txt=llm_text(prompt)
+            reply(token,(txt or "🍳 補蛋白建議\n\n・雞胸 150g＋毛豆 100g\n　蛋白質約 50g")+"\n\n"+advice(user)); return
         est=llm_estimate(text=text)
         if est: kcal,p,carb,fat,items=est["kcal"],est["protein"],est["carb"],est["fat"],est.get("items",text)
         else:
@@ -397,8 +431,9 @@ def meal_card(meal_id, items, kcal, p, carb, fat, extra=None, today=None):
            row("脂肪",f"{today[3]:.0f}/{today[7]}g ({today[3]/today[7]*100:.0f}%)","#DC2626")] if today else []),
         {"type":"separator"}]},
       "footer":{"type":"box","layout":"vertical","spacing":"sm","contents":[
-        {"type":"button","style":"primary","color":"#22C55E","action":{"type":"postback","label":"修正這餐","data":f"edit:{meal_id}","displayText":"修正這餐"}},
-        {"type":"button","style":"secondary","action":{"type":"postback","label":"移除這餐","data":f"delete:{meal_id}","displayText":"移除這餐"}},
+        {"type":"box","layout":"horizontal","spacing":"sm","contents":[
+          {"type":"button","style":"primary","color":"#22C55E","height":"sm","action":{"type":"postback","label":"修正這餐","data":f"edit:{meal_id}","displayText":"修正這餐"}},
+          {"type":"button","style":"secondary","height":"sm","action":{"type":"postback","label":"移除這餐","data":f"delete:{meal_id}","displayText":"移除這餐"}}]},
         {"type":"box","layout":"horizontal","spacing":"sm","contents":[
           {"type":"button","style":"secondary","height":"sm","action":{"type":"postback","label":"-10%","data":f"scale:{meal_id}:0.9","displayText":"份量 -10%"}},
           {"type":"button","style":"secondary","height":"sm","action":{"type":"postback","label":"-20%","data":f"scale:{meal_id}:0.8","displayText":"份量 -20%"}},
