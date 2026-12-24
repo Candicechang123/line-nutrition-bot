@@ -60,6 +60,9 @@ def db():
 def protein_target(ib):
     w = ib.get("weight", 70); goal = ib.get("goal", "增肌")
     factor = {"增肌": 2.0, "減脂": 2.2, "增肌減脂": 2.2, "維持": 1.6}.get(goal, 2.0)
+    act = ib.get("activity","")
+    if act=="中": factor=min(factor,1.8)
+    elif act=="低": factor=min(factor,1.6)
     return round(w * factor)
 
 def today_totals(user):
@@ -167,6 +170,8 @@ def handle(ev):
                 m=re.search(pat,text);  ib[k]=float(m.group(1)) if m else ib.get(k)
             ib["goal"]=next((g for g in ("增肌減脂","增肌","減脂","維持") if g in text),"增肌")
             ib["level"]=next((g for g in ("初階","中階","進階") if g in text),"初階")
+            ib["gender"]="女" if ("女生" in text or "女性" in text) else "男" if ("男生" in text or "男性" in text) else ib.get("gender","未設定")
+            ib["activity"]=next((a for a in ("高","中","低") if f"訓練量{a}" in text or f"活動量{a}" in text), ib.get("activity","中"))
             c=db(); c.execute("INSERT OR REPLACE INTO inbody VALUES(?,?)",(user,json.dumps(ib))); c.commit(); c.close()
             reply(token,f"InBody 已存：體重{ib.get('weight')}kg 骨骼肌{ib.get('muscle')}kg 體脂{ib.get('fat_pct')}% 目標{ib['goal']}\n每日蛋白質目標約 {protein_target(ib)}g（體重×{'2.0' if ib['goal']=='增肌' else '2.2' if ib['goal'] in ('減脂','增肌減脂') else '1.6'}）"); return
         if text in ("個人設定","設定"):
@@ -175,7 +180,7 @@ def handle(ev):
             ib=json.loads(row[0]) if row else {}
             reply(token,"⚙ 個人設定 (Profile)\n"
               f"體重：{ib.get('weight','未設定')}kg｜骨骼肌：{ib.get('muscle','未設定')}kg｜體脂：{ib.get('fat_pct','未設定')}%\n"
-              f"目標：{ib.get('goal','未設定')}｜運動難度：{ib.get('level','初階')}\n"
+              f"性別：{ib.get('gender','未設定')}｜目標：{ib.get('goal','未設定')}｜運動難度：{ib.get('level','初階')}｜訓練量：{ib.get('activity','中')}\n"
               +("近期體重："+"、".join(f"{d} {x}kg" for d,x in w)+"\n" if w else "")
               +"修改身體資料：inbody 體重70 骨骼肌32 體脂18 目標增肌\n"
               +"修改運動難度：傳「難度初階」「難度中階」或「難度進階」\n記錄體重：體重 70.5"); return
