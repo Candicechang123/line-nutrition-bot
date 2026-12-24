@@ -200,7 +200,10 @@ def handle(ev):
             c=db(); c.execute("DELETE FROM meals WHERE user=? AND day=?",(user,str(date.today()))); c.execute("DELETE FROM imghash WHERE user=? AND day=?",(user,str(date.today()))); c.commit(); c.close()
             reply(token,"今日餐點已全部刪除。\n\n"+advice(user)); return
         if act=="delete":
-            c=db(); c.execute("DELETE FROM meals WHERE id=? AND user=?",(mid,user)); c.commit(); c.close()
+            c=db(); c.execute("CREATE TABLE IF NOT EXISTS trash(user TEXT,data TEXT)")
+            row=c.execute("SELECT day,kcal,p,c,f,note FROM meals WHERE id=? AND user=?",(mid,user)).fetchone()
+            if row: c.execute("INSERT INTO trash VALUES(?,?)",(user,json.dumps(row)))
+            c.execute("DELETE FROM meals WHERE id=? AND user=?",(mid,user)); c.commit(); c.close()
             reply(token,f"已移除餐點 #{mid}。\n"+advice(user))
         elif act=="edit":
             c=db(); row=c.execute("SELECT note FROM meals WHERE id=? AND user=?",(mid,user)).fetchone(); c.close()
@@ -255,6 +258,8 @@ def handle(ev):
             mb=re.search(r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})",text)
             ib["birth"]=f"{mb.group(1)}-{int(mb.group(2)):02d}-{int(mb.group(3)):02d}" if mb else ib.get("birth")
             c=db(); c.execute("INSERT OR REPLACE INTO inbody VALUES(?,?)",(user,json.dumps(ib))); c.commit(); c.close()
+            bad=[k for k,v,lo,hi in [("體重",ib.get("weight"),30,250),("骨骼肌",ib.get("muscle"),5,80),("體脂",ib.get("fat_pct"),3,60),("身高",ib.get("height"),100,220)] if v is not None and not lo<=v<=hi]
+            if bad: reply(token,f"{'、'.join(bad)} 數值看起來不合理，請確認後重新傳一次。"); return
             reply(token,f"InBody 已存：體重{ib.get('weight')}kg 骨骼肌{ib.get('muscle')}kg 體脂{ib.get('fat_pct')}% 目標{ib['goal']}\n每日蛋白質目標約 {protein_target(ib)}g（體重×{'2.0' if ib['goal']=='增肌' else '2.2' if ib['goal'] in ('減脂','增肌減脂') else '1.6'}）"); return
         if text in ("個人設定","設定"):
             c=db(); row=c.execute("SELECT data FROM inbody WHERE user=?",(user,)).fetchone()
@@ -298,6 +303,17 @@ def handle(ev):
                 try: reply_flex(token,"份量已調整",meal_card(int(m.group(1)),note,k,p,carb,fat,today=(*today_totals(user),*daily_targets(user))))
                 except Exception: reply(token,f"份量已調整為 {m.group(2)}%：{k:.0f} kcal\n\n"+advice(user))
             return
+        if text in ("復原","還原","undo"):
+            c=db(); c.execute("CREATE TABLE IF NOT EXISTS trash(user TEXT,data TEXT)")
+            row=c.execute("SELECT rowid,data FROM trash WHERE user=? ORDER BY rowid DESC LIMIT 1",(user,)).fetchone()
+            if not row: c.close(); reply(token,"沒有可復原的刪除紀錄。"); return
+            d=json.loads(row[1]); c.execute("INSERT INTO meals(user,day,kcal,p,c,f,note) VALUES(?,?,?,?,?,?,?)",(user,*d))
+            c.execute("DELETE FROM trash WHERE rowid=?",(row[0],)); c.commit(); c.close()
+            reply(token,f"已復原：{d[5]}（{d[0]}）\n\n"+advice(user)); return
+        if text in ("刪體重","刪除體重"):
+            c=db(); row=c.execute("SELECT rowid,day,weight FROM weights WHERE user=? ORDER BY day DESC,rowid DESC LIMIT 1",(user,)).fetchone()
+            if row: c.execute("DELETE FROM weights WHERE rowid=?",(row[0],)); c.commit()
+            c.close(); reply(token,f"已刪除最近一筆體重紀錄：{row[1]} {row[2]}kg" if row else "沒有體重紀錄。"); return
         if text in ("重新計算","清除去重"):
             c=db(); c.execute("DELETE FROM imghash WHERE user=?",(user,)); c.commit(); c.close()
             reply(token,"已清除照片去重紀錄，同一張照片可以重新傳了。"); return
@@ -417,6 +433,7 @@ def handle(ev):
             elif "/" in d: meal_day=f"{date.today().year}-{int(d.split('/')[0]):02d}-{int(d.split('/')[1]):02d}"
             else: meal_day=d
             text=dm.group(2)
+            if meal_day>str(date.today()): reply(token,f"日期 {meal_day} 是未來，還沒發生喔，請確認是不是打錯。"); return
         est=llm_estimate(text=text)
         if est: kcal,p,carb,fat,items=est["kcal"],est["protein"],est["carb"],est["fat"],est.get("items",text)
         else:
