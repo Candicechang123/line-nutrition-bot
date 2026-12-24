@@ -95,7 +95,7 @@ def estimate_text(text):
             kcal+=k*n; p+=pr*n; c+=ca*n; f+=fa*n; hits.append(f"{name}×{n:g}")
     return (kcal,p,c,f,hits) if hits else None
 
-PROMPT=('先判斷圖片類型：若是運動App截圖（Apple健身/Nike Run/Keep等，含運動時間、距離、卡路里），只回JSON {"type":"exercise","kind":"項目","minutes":分鐘數字,"kcal":數字,"date":"YYYY-MM-DD或空"}。否則逐項計算這餐營養：先在心裡逐一估算每樣食物的熱量與蛋白質再加總，不可漏算任何一項，'
+PROMPT=('先判斷圖片類型：若是InBody身體組成報告，只回JSON {"type":"inbody","bmr":基礎代謝數字,"tdee":每日必須消耗量數字,"weight":體重或空,"muscle":骨骼肌或空,"fat_pct":體脂率或空}。若是運動App截圖（Apple健身/Nike Run/Keep等，含運動時間、距離、卡路里），只回JSON {"type":"exercise","kind":"項目","minutes":分鐘數字,"kcal":數字,"date":"YYYY-MM-DD或空"}。否則逐項計算這餐營養：先在心裡逐一估算每樣食物的熱量與蛋白質再加總，不可漏算任何一項，'
 '尤其肉類（帶皮雞腿肉每100g約190kcal蛋白質19g脂肪12g、雞胸117kcal蛋白質23g、板豆腐96kcal蛋白質10g、'
 '雞蛋每顆約75kcal蛋白質7g、熟飯每100g約150kcal、豆漿每100ml約35kcal蛋白質3.6g、燙青菜每100g約30kcal）。'
 '克數以標籤或使用者寫的為準（未註明生熟以熟重計）。加總後檢查 kcal 應約等於 蛋白質*4+碳水*4+脂肪*9。'
@@ -238,6 +238,13 @@ def handle(ev):
             print("IMG ERR",e,detail); reply(token,"照片辨識暫時忙碌中，請稍後再傳一次，或補一句文字（例：雞胸150g 白飯1碗）我馬上算。"); return
         if not est:
             reply(token,"收到照片了！目前沒設定影像辨識金鑰，請補一句文字（例：雞胸1份 白飯1碗），我馬上算。"); return
+        if est.get("type")=="inbody":
+            c=db(); row=c.execute("SELECT data FROM inbody WHERE user=?",(user,)).fetchone(); ib=json.loads(row[0]) if row else {}
+            for k in ("bmr","tdee","weight","muscle","fat_pct"):
+                if est.get(k): ib[k]=est[k]
+            c.execute("INSERT OR REPLACE INTO inbody VALUES(?,?)",(user,json.dumps(ib))); c.commit(); c.close()
+            kt,pt,ct,ft=daily_targets(user)
+            reply(token,f"📋 InBody 已更新\n\n基礎代謝 BMR：{ib.get('bmr','-')} kcal\n每日消耗 TDEE：{ib.get('tdee','-')} kcal\n\n每日目標\n熱量 {kt} kcal｜蛋白質 {pt}g\n碳水 {ct}g｜脂肪 {ft}g\n\n調整配比：傳「配比 蛋白30 碳水45 脂肪25」"); return
         if est.get("type")=="exercise":
             d=est.get("date") or str(date.today())
             c=db(); c.execute("INSERT INTO exercise(user,day,kind,minutes) VALUES(?,?,?,?)",(user,d,est.get("kind","運動"),float(est.get("minutes",0)))); c.commit(); c.close()
@@ -277,6 +284,14 @@ def handle(ev):
             ib=json.loads(row[0]) if row else {}; ib["level"]=m.group(1)
             c.execute("INSERT OR REPLACE INTO inbody VALUES(?,?)",(user,json.dumps(ib))); c.commit(); c.close()
             reply(token,f"運動難度已設為{m.group(1)}，之後「運動」建議會依此調整。"); return
+        m=re.match(r"配比\s*蛋白(\d+)\s*碳水(\d+)\s*脂肪(\d+)",text)
+        if m:
+            pr,cr,fr=map(int,m.groups())
+            if pr+cr+fr!=100: reply(token,f"三者加總要等於100%（目前{pr+cr+fr}%）。"); return
+            c=db(); row=c.execute("SELECT data FROM inbody WHERE user=?",(user,)).fetchone(); ib=json.loads(row[0]) if row else {}
+            ib["macro"]=[pr,cr,fr]; c.execute("INSERT OR REPLACE INTO inbody VALUES(?,?)",(user,json.dumps(ib))); c.commit(); c.close()
+            kt,pt,ct,ft=daily_targets(user)
+            reply(token,f"✅ 營養配比已設定\n\n蛋白質 {pr}%：{pt}g\n碳水 {cr}%：{ct}g\n脂肪 {fr}%：{ft}g\n每日熱量：{kt} kcal"); return
         m=re.match(r"(?i)tdee\s*(\d+)?",text)
         if m:
             c=db(); row=c.execute("SELECT data FROM inbody WHERE user=?",(user,)).fetchone()
@@ -285,8 +300,9 @@ def handle(ev):
                 ib["tdee"]=int(m.group(1)); c.execute("INSERT OR REPLACE INTO inbody VALUES(?,?)",(user,json.dumps(ib))); c.commit()
             c.close()
             kt,pt,ct,ft=daily_targets(user)
+            warn="\n\n⚠️ 這個熱量低於基礎代謝附近，長期可能掉肌肉、影響荷爾蒙與訓練表現，建議至少 BMR×1.2 以上。" if kt<1400 else ""
             reply(token,f"🔥 TDEE 與每日目標\n\n每日熱量目標：{kt} kcal"+("（手動設定）" if ib.get("tdee") else "（依身高年齡體重訓練量估算，增肌減脂已扣100）")+
-                  f"\n蛋白質：{pt}g\n碳水：{ct}g\n脂肪：{ft}g\n\n手動設定：傳「TDEE 1800」\n恢復自動：傳「TDEE 0」" if m.group(1)!="0" else "已恢復自動估算。")
+                  f"\n蛋白質：{pt}g\n碳水：{ct}g\n脂肪：{ft}g{warn}\n\n手動設定：傳「TDEE 1800」\n恢復自動：傳「TDEE 0」" if m.group(1)!="0" else "已恢復自動估算。")
             if m.group(1)=="0":
                 ib.pop("tdee",None); c=db(); c.execute("INSERT OR REPLACE INTO inbody VALUES(?,?)",(user,json.dumps(ib))); c.commit(); c.close()
             return
@@ -484,8 +500,11 @@ def daily_targets(user):
         kcal_t=int(w*{"低":30,"中":33,"高":36}.get(act,33))
     if ib.get("tdee"): kcal_t=int(ib["tdee"])
     elif ib.get("goal") in ("減脂","增肌減脂"): kcal_t-=100
-    p_t=protein_target(ib) if ib else 90
-    fat_t=int(kcal_t*0.28/9); carb_t=int((kcal_t-p_t*4-fat_t*9)/4)
+    if ib.get("macro"):
+        pr,cr,fr=ib["macro"]; p_t=int(kcal_t*pr/100/4); carb_t=int(kcal_t*cr/100/4); fat_t=int(kcal_t*fr/100/9)
+    else:
+        p_t=protein_target(ib) if ib else 90
+        fat_t=int(kcal_t*0.28/9); carb_t=int((kcal_t-p_t*4-fat_t*9)/4)
     return kcal_t,p_t,carb_t,fat_t
 
 def meal_card(meal_id, items, kcal, p, carb, fat, extra=None, today=None):
