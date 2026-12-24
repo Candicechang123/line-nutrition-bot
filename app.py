@@ -238,11 +238,17 @@ def handle(ev):
         import datetime as _dt
         m=re.match(r"改\s*#?(\d+)\s+(.+)",text)
         if m:
-            r=estimate_text(m.group(2))
-            if r:
-                kcal,p,carb,fat,hits=r
-                c=db(); c.execute("UPDATE meals SET kcal=?,p=?,c=?,f=?,note=? WHERE id=? AND user=?",(kcal,p,carb,fat,"、".join(hits),m.group(1),user)); c.commit(); c.close()
-                reply(token,f"已修正 #{m.group(1)}：{kcal:.0f} kcal 蛋白質(Protein) {p:.0f}g\n"+advice(user)); return
+            mid,corr=m.group(1),m.group(2)
+            c=db(); old=c.execute("SELECT note FROM meals WHERE id=? AND user=?",(mid,user)).fetchone(); c.close()
+            if not old: reply(token,f"找不到 #{mid} 這餐，傳「食譜」看今日編號。"); return
+            est=llm_estimate(text=f"原餐點：{old[0]}。使用者修正：{corr}。只改修正提到的項目，其他食物與克數保持不變，重新估算完整一餐。")
+            if est:
+                kcal,p,carb,fat,items=est["kcal"],est["protein"],est["carb"],est["fat"],est.get("items",corr)
+                c=db(); c.execute("UPDATE meals SET kcal=?,p=?,c=?,f=?,note=? WHERE id=? AND user=?",(kcal,p,carb,fat,items,mid,user)); c.commit(); c.close()
+                try: reply_flex(token,f"已修正 #{mid}",meal_card(int(mid),items,kcal,p,carb,fat,est,today=(*today_totals(user),*daily_targets(user))))
+                except Exception: reply(token,f"已修正 #{mid}：{items}\n{kcal:.0f} kcal 蛋白質 {p:.0f}g\n\n"+advice(user))
+                return
+            reply(token,"修正暫時失敗，請稍後再試。"); return
         if text in ("重新計算","清除去重"):
             c=db(); c.execute("DELETE FROM imghash WHERE user=?",(user,)); c.commit(); c.close()
             reply(token,"已清除照片去重紀錄，同一張照片可以重新傳了。"); return
