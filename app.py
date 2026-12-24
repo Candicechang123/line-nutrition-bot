@@ -30,6 +30,7 @@ def db():
     c = sqlite3.connect(DB)
     c.execute("CREATE TABLE IF NOT EXISTS inbody(user TEXT PRIMARY KEY, data TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS meals(id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT, day TEXT, kcal REAL, p REAL, c REAL, f REAL, note TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS exercise(id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT, day TEXT, kind TEXT, minutes REAL)")
     c.execute("CREATE TABLE IF NOT EXISTS weights(user TEXT, day TEXT, weight REAL, muscle REAL, fat_pct REAL)")
     return c
 
@@ -158,17 +159,37 @@ def handle(ev):
             c=db(); c.execute("DELETE FROM meals WHERE id=? AND user=?",(m.group(1),user)); c.commit(); c.close()
             reply(token,"已刪除。\n"+advice(user)); return
         if text in ("menu","選單","功能"):
-            reply(token,"📋 功能選單 (Menu)\n・今日：今日進度\n・食譜：今日食譜（也可傳日期 2026-12-24）\n・週報：近7天彙總\n・體重 70.5：記錄體重\n・inbody 體重70 骨骼肌32 體脂18 目標增肌\n・建議食譜：依蛋白質缺口推薦\n・運動／有氧／重訓：當日建議（難度在 inbody 設定加 初階/中階/進階）\n・改 #編號 內容／刪 #編號"); return
+            reply(token,"📋 功能選單 (Menu)\n・今日：今日進度\n・食譜：今日食譜（也可傳日期 2026-12-24）\n・週報：近7天彙總\n・體重 70.5：記錄體重\n・inbody 體重70 骨骼肌32 體脂18 目標增肌\n・建議食譜：依蛋白質缺口推薦\n・運動／有氧／重訓：當日建議\n・運動紀錄 跑步30分鐘：記錄運動（難度在 inbody 設定加 初階/中階/進階）\n・改 #編號 內容／刪 #編號"); return
         if text in ("食譜","每日食譜"): reply(token,day_report(user,str(date.today()))); return
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}",text): reply(token,day_report(user,text)); return
         if text=="週報":
-            c=db(); rows=c.execute("SELECT day,SUM(kcal),SUM(p) FROM meals WHERE user=? AND day>=date('now','-6 days') GROUP BY day ORDER BY day",(user,)).fetchall(); c.close()
-            reply(token,"📊 近7天 (Weekly)\n"+"\n".join(f"{d}：{k:.0f}kcal 蛋白質(Protein){p:.0f}g" for d,k,p in rows) if rows else "近7天沒有紀錄"); return
+            c=db(); rows=c.execute("SELECT day,SUM(kcal),SUM(p) FROM meals WHERE user=? AND day>=date('now','-6 days') GROUP BY day ORDER BY day",(user,)).fetchall()
+            ex=c.execute("SELECT day,kind,minutes FROM exercise WHERE user=? AND day>=date('now','-6 days') ORDER BY day",(user,)).fetchall(); c.close()
+            if not rows and not ex: reply(token,"近7天沒有紀錄"); return
+            exmap={}
+            for d,k,mn in ex: exmap.setdefault(d,[]).append(f"{k}{mn:.0f}分")
+            days=sorted(set([r[0] for r in rows])|set(exmap))
+            mealmap={r[0]:(r[1],r[2]) for r in rows}
+            lines=["📊 近7天完整狀況 (Weekly)"]
+            for d in days:
+                k,p=mealmap.get(d,(0,0))
+                lines.append(f"{d}：{k:.0f}kcal 蛋白質(Protein){p:.0f}g｜運動 {'、'.join(exmap.get(d,['無']))}")
+            total_min=sum(mn for _,_,mn in ex); ex_days=len(exmap)
+            avg_p=sum(r[2] for r in rows)/max(len(rows),1)
+            lines.append(f"本週運動 {ex_days} 天共 {total_min:.0f} 分鐘；平均蛋白質(Protein) {avg_p:.0f}g/天")
+            if ex_days<3: lines.append("建議：運動天數偏少，先以每週3天、每次30分鐘為目標。")
+            elif total_min>=150: lines.append("建議：運動量達標（每週150分鐘），注意蛋白質與休息。")
+            else: lines.append("建議：運動習慣不錯，再拉長每次時間往每週150分鐘靠近。")
+            reply(token,"\n".join(lines)); return
         m=re.match(r"體重\s*([\d.]+)",text)
         if m:
             c=db(); c.execute("INSERT INTO weights VALUES(?,?,?,?,?)",(user,str(date.today()),float(m.group(1)),None,None)); c.commit()
             rows=c.execute("SELECT day,weight FROM weights WHERE user=? ORDER BY day DESC LIMIT 7",(user,)).fetchall(); c.close()
             reply(token,"體重紀錄 (Weight)\n"+"\n".join(f"{d}：{w}kg" for d,w in rows)); return
+        m=re.match(r"(?:運動紀錄|紀錄運動)\s*(\S+?)\s*(\d+)\s*分鐘?",text)
+        if m:
+            c=db(); c.execute("INSERT INTO exercise(user,day,kind,minutes) VALUES(?,?,?,?)",(user,str(date.today()),m.group(1),float(m.group(2)))); c.commit(); c.close()
+            reply(token,f"已記錄運動 (Exercise)：{m.group(1)} {m.group(2)}分鐘\n"+advice(user)); return
         if text in ("運動","今日運動"): reply(token,workout(user)); return
         if text=="有氧": reply(token,workout(user,"有氧")); return
         if text=="重訓": reply(token,workout(user,"重訓")); return
@@ -235,13 +256,17 @@ def workout(user, kind=None):
             f"動作圖解參考重訓圖鑑：{ATLAS}\n疼痛就停；第一次操作請教練協助。")
 def day_report(user, day):
     c=db(); rows=c.execute("SELECT id,note,kcal,p,c,f FROM meals WHERE user=? AND day=? ORDER BY id",(user,day)).fetchall(); c.close()
-    if not rows: return f"{day} 沒有紀錄"
+    if not rows:
+        c=db(); ex=c.execute("SELECT kind,minutes FROM exercise WHERE user=? AND day=?",(user,day)).fetchall(); c.close()
+        return f"📅 {day} 只有運動紀錄："+"、".join(f"{k}{m:.0f}分鐘" for k,m in ex) if ex else f"{day} 沒有紀錄"
     lines=[f"📅 {day} 食譜 (Meals)"]
     tk=tp=tc=tf=0
     for i,note,k,p,carb,f in rows:
         lines.append(f"#{i} {note}｜{k:.0f}kcal 蛋白質(Protein){p:.0f}g")
         tk+=k; tp+=p; tc+=carb; tf+=f
     lines.append(f"合計：{tk:.0f} kcal｜蛋白質(Protein) {tp:.0f}g｜碳水(Carbs) {tc:.0f}g｜脂肪(Fat) {tf:.0f}g")
+    c=db(); ex=c.execute("SELECT kind,minutes FROM exercise WHERE user=? AND day=?",(user,day)).fetchall(); c.close()
+    if ex: lines.append("🏃 運動 (Exercise)："+ "、".join(f"{k}{m:.0f}分鐘" for k,m in ex))
     lines.append("修正：傳「改 #編號 雞胸150g」；刪除：傳「刪 #編號」")
     return "\n".join(lines)
 
