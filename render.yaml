@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: line-nutrition-bot
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python3 app.py
