@@ -200,9 +200,9 @@ def handle(ev):
             c=db(); c.execute("DELETE FROM meals WHERE user=? AND day=?",(user,str(date.today()))); c.execute("DELETE FROM imghash WHERE user=? AND day=?",(user,str(date.today()))); c.commit(); c.close()
             reply(token,"今日餐點已全部刪除。\n\n"+advice(user)); return
         if act=="delete":
-            c=db(); c.execute("CREATE TABLE IF NOT EXISTS trash(user TEXT,data TEXT)")
+            c=db(); c.execute("CREATE TABLE IF NOT EXISTS trash(id INTEGER PRIMARY KEY AUTOINCREMENT,user TEXT,data TEXT)")
             row=c.execute("SELECT day,kcal,p,c,f,note FROM meals WHERE id=? AND user=?",(mid,user)).fetchone()
-            if row: c.execute("INSERT INTO trash VALUES(?,?)",(user,json.dumps(row)))
+            if row: c.execute("INSERT INTO trash(user,data) VALUES(?,?)",(user,json.dumps(row)))
             c.execute("DELETE FROM meals WHERE id=? AND user=?",(mid,user)); c.commit(); c.close()
             reply(token,f"已移除餐點 #{mid}。\n"+advice(user))
         elif act=="edit":
@@ -304,16 +304,16 @@ def handle(ev):
                 except Exception: reply(token,f"份量已調整為 {m.group(2)}%：{k:.0f} kcal\n\n"+advice(user))
             return
         if text in ("復原","還原","undo"):
-            c=db(); c.execute("CREATE TABLE IF NOT EXISTS trash(user TEXT,data TEXT)")
-            row=c.execute("SELECT rowid,data FROM trash WHERE user=? ORDER BY rowid DESC LIMIT 1",(user,)).fetchone()
+            c=db(); c.execute("CREATE TABLE IF NOT EXISTS trash(id INTEGER PRIMARY KEY AUTOINCREMENT,user TEXT,data TEXT)")
+            row=c.execute("SELECT id,data FROM trash WHERE user=? ORDER BY rowid DESC LIMIT 1",(user,)).fetchone()
             if not row: c.close(); reply(token,"沒有可復原的刪除紀錄。"); return
             d=json.loads(row[1]); c.execute("INSERT INTO meals(user,day,kcal,p,c,f,note) VALUES(?,?,?,?,?,?,?)",(user,*d))
-            c.execute("DELETE FROM trash WHERE rowid=?",(row[0],)); c.commit(); c.close()
+            c.execute("DELETE FROM trash WHERE id=?",(row[0],)); c.commit(); c.close()
             reply(token,f"已復原：{d[5]}（{d[0]}）\n\n"+advice(user)); return
         if text in ("刪體重","刪除體重"):
-            c=db(); row=c.execute("SELECT rowid,day,weight FROM weights WHERE user=? ORDER BY day DESC,rowid DESC LIMIT 1",(user,)).fetchone()
-            if row: c.execute("DELETE FROM weights WHERE rowid=?",(row[0],)); c.commit()
-            c.close(); reply(token,f"已刪除最近一筆體重紀錄：{row[1]} {row[2]}kg" if row else "沒有體重紀錄。"); return
+            c=db(); row=c.execute("SELECT day,weight FROM weights WHERE user=? ORDER BY day DESC LIMIT 1",(user,)).fetchone()
+            if row: c.execute("DELETE FROM weights WHERE user=? AND day=? AND weight=?",(user,row[0],row[1])); c.commit()
+            c.close(); reply(token,f"已刪除最近一筆體重紀錄：{row[0]} {row[1]}kg" if row else "沒有體重紀錄。"); return
         if text in ("重新計算","清除去重"):
             c=db(); c.execute("DELETE FROM imghash WHERE user=?",(user,)); c.commit(); c.close()
             reply(token,"已清除照片去重紀錄，同一張照片可以重新傳了。"); return
