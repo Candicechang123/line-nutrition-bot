@@ -152,6 +152,9 @@ def handle(ev):
     if ev.get("type")=="postback":
         user=ev["source"].get("userId","unknown"); data=ev["postback"]["data"]; token=ev["replyToken"]
         act,mid=data.split(":")
+        if act=="deleteall":
+            c=db(); c.execute("DELETE FROM meals WHERE user=? AND day=?",(user,str(date.today()))); c.commit(); c.close()
+            reply(token,"今日餐點已全部刪除。\n"+advice(user)); return
         if act=="delete":
             c=db(); c.execute("DELETE FROM meals WHERE id=? AND user=?",(mid,user)); c.commit(); c.close()
             reply(token,f"已移除餐點 #{mid}。\n"+advice(user))
@@ -168,7 +171,16 @@ def handle(ev):
         if not any(m.get("isSelf") for m in mentionees): return
     loading(user)
     if msg["type"]=="image":
-        try: est=llm_estimate(image_b64=download_image(msg["id"]))
+        iset=msg.get("imageSet") or {}
+        if iset.get("total",1)>1 and iset.get("index",1)>1:
+            reply(token,"這張和上一張是同一餐相簿，已合併計算，不重複記錄。"); return
+        img=download_image(msg["id"])
+        h=hashlib.sha256(img.encode()).hexdigest()[:16]
+        c=db(); c.execute("CREATE TABLE IF NOT EXISTS imghash(user TEXT, h TEXT, day TEXT)")
+        dup=c.execute("SELECT 1 FROM imghash WHERE user=? AND h=? AND day=?",(user,h,str(date.today()))).fetchone()
+        if dup: c.close(); reply(token,"這張照片今天已記錄過，不重複計算。"); return
+        c.execute("INSERT INTO imghash VALUES(?,?,?)",(user,h,str(date.today()))); c.commit(); c.close()
+        try: est=llm_estimate(image_b64=img)
         except Exception as e:
             detail=""
             if hasattr(e,"read"):
@@ -220,13 +232,31 @@ def handle(ev):
                 kcal,p,carb,fat,hits=r
                 c=db(); c.execute("UPDATE meals SET kcal=?,p=?,c=?,f=?,note=? WHERE id=? AND user=?",(kcal,p,carb,fat,"、".join(hits),m.group(1),user)); c.commit(); c.close()
                 reply(token,f"已修正 #{m.group(1)}：{kcal:.0f} kcal 蛋白質(Protein) {p:.0f}g\n"+advice(user)); return
-        m=re.match(r"刪\s*#?(\d+)",text)
-        if m:
-            c=db(); c.execute("DELETE FROM meals WHERE id=? AND user=?",(m.group(1),user)); c.commit(); c.close()
-            reply(token,"已刪除。\n"+advice(user)); return
+        if text in ("全數刪除","全部刪除","清空今日"):
+            c=db(); c.execute("DELETE FROM meals WHERE user=? AND day=?",(user,str(date.today()))); c.commit(); c.close()
+            reply(token,"今日餐點已全部刪除。\n"+advice(user)); return
+        if text.startswith("刪"):
+            ids=re.findall(r"#?(\d+)",text)
+            if ids:
+                c=db()
+                for i in ids: c.execute("DELETE FROM meals WHERE id=? AND user=?",(i,user))
+                c.commit(); c.close()
+                reply(token,f"已刪除 {len(ids)} 餐。\n"+advice(user)); return
         if text in ("menu","選單","功能"):
             reply(token,"📋 功能選單 (Menu)\n・今日：今日進度\n・食譜：今日食譜（也可傳日期 2026-12-24）\n・週報：近7天彙總\n・體重 70.5：記錄體重\n・inbody 體重70 骨骼肌32 體脂18 目標增肌\n・建議食譜：依蛋白質缺口推薦\n・運動／有氧／重訓：當日建議\n・運動紀錄 跑步30分鐘：記錄運動（難度在 inbody 設定加 初階/中階/進階）\n・改 #編號 內容／刪 #編號"); return
-        if text in ("食譜","每日食譜"): reply(token,day_report(user,str(date.today()))); return
+        if text in ("食譜","每日食譜"):
+            c=db(); rows=c.execute("SELECT id,note,kcal,p FROM meals WHERE user=? AND day=? ORDER BY id",(user,str(date.today()))).fetchall(); c.close()
+            if not rows: reply(token,"今天還沒有餐點紀錄，傳照片或文字我就幫你算。"); return
+            contents=[{"type":"text","text":f"📅 {date.today()} 食譜","weight":"bold","size":"lg"}]
+            for i,note,k,p in rows:
+                contents.append({"type":"box","layout":"vertical","spacing":"xs","contents":[
+                  {"type":"text","text":f"#{i} {note[:40]}","size":"sm","wrap":True},
+                  {"type":"text","text":f"{k:.0f} kcal｜蛋白質 {p:.0f}g","size":"xs","color":"#888888"},
+                  {"type":"button","style":"secondary","height":"sm","action":{"type":"postback","label":f"刪除 #{i}","data":f"delete:{i}","displayText":f"刪除 #{i}"}}]})
+            contents.append({"type":"button","style":"primary","color":"#DC2626","action":{"type":"postback","label":"刪除今日全部","data":"deleteall:today","displayText":"刪除今日全部"}})
+            try: reply_flex(token,"今日食譜",{"type":"bubble","body":{"type":"box","layout":"vertical","spacing":"md","contents":contents}})
+            except Exception: reply(token,day_report(user,str(date.today())))
+            return
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}",text): reply(token,day_report(user,text)); return
         if text=="週報":
             c=db(); rows=c.execute("SELECT day,SUM(kcal),SUM(p) FROM meals WHERE user=? AND day>=date('now','-6 days') GROUP BY day ORDER BY day",(user,)).fetchall()
@@ -268,6 +298,13 @@ def handle(ev):
             if not r: reply(token,"我認不出這餐，換個寫法試試（例：雞胸1份 白飯1碗），或傳照片。"); return
             kcal,p,carb,fat,hits=r; items="、".join(hits)
     extra=est if isinstance(est,dict) and 'fiber' in est else None
+    if msg["type"]=="image":
+        c=db(); last=c.execute("SELECT id,note,kcal FROM meals WHERE user=? AND day=? ORDER BY id DESC LIMIT 1",(user,str(date.today()))).fetchone(); c.close()
+        if last:
+            keys=["豆腐","蛋","雞","飯","青菜","牛肉","豬肉","魚","蝦","麵","地瓜","優格","豆漿","牛奶"]
+            overlap=sum(1 for k in keys if k in items and k in (last[1] or ""))
+            if overlap>=3 and abs(kcal-last[2])<=max(120,last[2]*0.3):
+                reply(token,f"這張看起來和剛才那餐（#{last[0]} {last[1]}）是同一餐，已去重不重複記錄。若是新的一餐，傳「改 #{last[0]} ...」或先刪掉舊的。"); return
     c=db(); cur=c.execute("INSERT INTO meals(user,day,kcal,p,c,f,note) VALUES(?,?,?,?,?,?,?)",(user,str(date.today()),kcal,p,carb,fat,items)); meal_id=cur.lastrowid; c.commit(); c.close()
     try: reply_flex(token, f"{items} {kcal:.0f}kcal 蛋白質(Protein){p:.0f}g", meal_card(meal_id,items,kcal,p,carb,fat,extra,today=(*today_totals(user),*daily_targets(user))))
     except Exception: reply(token,f"🍽 {items} #{meal_id}\n{kcal:.0f} kcal 蛋白質(Protein) {p:.0f}g 碳水(Carbs) {carb:.0f}g 脂肪(Fat) {fat:.0f}g\n"+advice(user))
@@ -298,8 +335,8 @@ def daily_targets(user):
 def meal_card(meal_id, items, kcal, p, carb, fat, extra=None, today=None):
     def row(label, val, color):
         return {"type":"box","layout":"horizontal","contents":[
-            {"type":"text","text":label,"size":"sm","color":"#555555"},
-            {"type":"text","text":val,"size":"sm","align":"end","weight":"bold","color":color}]}
+            {"type":"text","text":label,"size":"sm","color":"#555555","flex":2},
+            {"type":"text","text":val,"size":"sm","align":"end","weight":"bold","color":color,"flex":3,"wrap":True}]}
     return {"type":"bubble","body":{"type":"box","layout":"vertical","spacing":"md","contents":[
         {"type":"text","text":"餐飲名稱 (Meal)","size":"xs","color":"#888888"},
         {"type":"text","text":items[:60],"weight":"bold","size":"lg","wrap":True},
@@ -314,7 +351,8 @@ def meal_card(meal_id, items, kcal, p, carb, fat, extra=None, today=None):
            row("估算信心",str(extra.get("confidence","中")),"#111111")] if extra else []),
         *([{"type":"separator"},
            {"type":"text","text":"今日進度 (Today)","size":"sm","weight":"bold"},
-           row("熱量",f"{today[0]:.0f}/{today[4]} ({today[0]/today[4]*100:.0f}%) 差{max(today[4]-today[0],0):.0f}","#111111"),
+           row("熱量",f"{today[0]:.0f}/{today[4]} ({today[0]/today[4]*100:.0f}%)","#111111"),
+           row("還差熱量",f"{max(today[4]-today[0],0):.0f} kcal" if today[4]>today[0] else f"超出{today[0]-today[4]:.0f} kcal","#111111"),
            row("蛋白質",f"{today[1]:.0f}/{today[5]}g ({today[1]/today[5]*100:.0f}%)","#2563EB"),
            row("碳水",f"{today[2]:.0f}/{today[6]}g ({today[2]/today[6]*100:.0f}%)","#059669"),
            row("脂肪",f"{today[3]:.0f}/{today[7]}g ({today[3]/today[7]*100:.0f}%)","#DC2626")] if today else []),
