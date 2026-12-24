@@ -447,12 +447,7 @@ def daily_targets(user):
     ib=json.loads(row[0]) if row else {}
     w=ib.get("weight",60); act=ib.get("activity","中")
     if ib.get("height") and ib.get("birth"):
-        from datetime import date, datetime, timezone, timedelta
-class _TWDate(date):
-    @classmethod
-    def today(cls): return (datetime.now(timezone.utc)+timedelta(hours=8)).date()
-date=_TWDate as _d
-        b=_d.fromisoformat(ib["birth"]); age=_d.today().year-b.year-((_d.today().month,_d.today().day)<(b.month,b.day))
+        b=date.fromisoformat(ib["birth"]); age=date.today().year-b.year-((date.today().month,date.today().day)<(b.month,b.day))
         bmr=10*w+6.25*ib["height"]-5*age+(5 if ib.get("gender")=="男" else -161)
         kcal_t=int(bmr*{"低":1.3,"中":1.45,"高":1.6}.get(act,1.45))
     else:
