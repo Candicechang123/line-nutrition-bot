@@ -8,6 +8,7 @@ if TEST_PG and "@localhost" not in TEST_PG and "@127.0.0.1" not in TEST_PG: rais
 
 FULL="inbody 體重50 身高160 生日1997/12/3 骨骼肌19 體脂25 目標減脂 女生 訓練量中"
 SHOT="燙地瓜葉100g 去皮瘦雞胸肉 105.9 克 紫米五穀飯 91.2 克 毛豆 40 克 無糖豆漿約 214.5 克 16.5克的蔥鹽醬 80 克去皮橘子"
+def edit(i,items,k,p,c,f): return {"intent":"edit_meal","meal_id":i,"items":items,"delta":{"kcal":k,"protein":p,"carb":c,"fat":f}}
 def meal(**k): return {**dict(intent="meal",kcal=400,protein=30,carb=40,starch=30,fat=12,fiber=5,confidence="中",items="雞胸、白飯、青菜、蛋"),**k}
 
 class Base(unittest.TestCase):
@@ -27,7 +28,9 @@ class Base(unittest.TestCase):
         if "googleapis" in req.full_url:
             s.prompts.append(body["contents"][0]["parts"][0]["text"]); s.images.append([p["inline_data"]["data"] for p in body["contents"][0]["parts"][1:]]); time.sleep(s.delay)
             if isinstance(s.ai,Exception): raise s.ai
-            t=s.ai if isinstance(s.ai,str) else json.dumps(s.ai)
+            a=s.ai.pop(0) if isinstance(s.ai,list) else s.ai
+            if isinstance(a,Exception): raise a
+            t=a if isinstance(a,str) else json.dumps(a)
             return io.BytesIO(json.dumps({"candidates":[{"content":{"parts":[{"text":t}]}}]}).encode())
         if "reply" in req.full_url:
             m=body["messages"][0]
@@ -152,17 +155,41 @@ class Natural(Base):
         s.ai={"intent":"exercise","kind":"跑步","minutes":0}; s.assertIn("多久",s.say("我去跑步了")); s.assertEqual(s.n("exercise"),0)
         s.ai={"intent":"weight","weight":"50.5"}; s.assertIn("50.5kg",s.say("早上量50.5公斤"))
     def test_edit_and_undo(s):
-        s.say("雞胸"); s.ai=meal(intent="edit_meal",meal_id=1,kcal=300,items="雞胸、半碗飯")
+        s.say("雞胸"); s.ai=edit(1,"雞胸、半碗飯",-100,-2,-22,0)
         s.assertIn("已修正 #1",s.say("剛剛那餐飯改成半碗")); s.assertIn("#1",s.prompts[-1]); s.assertEqual(s.q("SELECT kcal FROM meals"),[(300,)])
         s.say("復原"); s.assertEqual(s.q("SELECT kcal,note FROM meals"),[(400,"雞胸、白飯、青菜、蛋")])
-        s.ai=meal(intent="edit_meal",meal_id=99); s.assertIn("找不到",s.say("改一下")); s.assertEqual(s.n(),1)
+        s.ai=edit(99,"x",0,0,0,0); s.assertIn("找不到",s.say("改一下")); s.assertEqual(s.n(),1)
     def test_delete_confirms(s):
         s.say("雞胸"); s.ai={"intent":"delete_meal","meal_ids":[1]}; s.assertIn("要刪除",s.say("剛剛那餐刪掉")); s.assertEqual(s.n(),1)
         s.tap(s.buttons()[0]); s.assertEqual(s.n(),0); s.tap("cmd:復原"); s.assertEqual(s.n(),1)
 
+class Nutrition(Base):
+    def vals(s): return s.q("SELECT kcal,p,c,f FROM meals WHERE id=1")[0]
+    def test_edit_only_adds_difference(s):
+        """實際案例：地瓜葉 +60g 後碳水不可從 66g 變 43g。"""
+        s.ai=meal(kcal=490,protein=42,carb=66,fat=7,items="燙地瓜葉100g、雞胸105.9g"); s.say(SHOT)
+        for t in ("剛剛那餐燙地瓜葉增加60g","#1 地瓜葉增加60g"):
+            s.ai=edit(1,"燙地瓜葉160g、雞胸105.9g",18,2,2.5,.2); s.assertIn("160g",s.say(t))
+        s.assertIn("碳水66g",s.prompts[1]); s.assertEqual([round(x,1) for x in s.vals()],[526,46,71,7.4]); s.assertEqual(len(s.prompts),3)
+        s.say("復原"); s.say("復原"); s.assertEqual(s.vals(),(490,42,66,7))
+    def test_edit_never_negative_and_needs_delta(s):
+        s.say("飯"); s.ai=edit(1,"水",-999,-99,-99,-99); s.say("都刪掉"); s.assertEqual(s.vals(),(0,0,0,0))
+        s.ai=meal(intent="edit_meal",meal_id=1); s.assertIn("沒有記錄",s.say("改一下")); s.assertEqual(s.vals(),(0,0,0,0))
+    def test_mismatch_is_rechecked(s):
+        bad=meal(kcal=523,protein=45,carb=43,fat=6); good=meal(kcal=510,protein=43,carb=68,fat=7)
+        s.ai=[bad,good]; s.say("飯"); s.assertEqual(s.vals()[0],510); s.assertIn("重新逐項核對",s.prompts[1]); s.assertEqual(s.n(),1)
+        for second in (bad,TimeoutError(),"壞掉",{"intent":"chat","reply":"x"}):
+            s.ai=[dict(bad),second]+[TimeoutError()]*2; s.assertIn("低",s.say("飯"))
+        s.assertEqual(s.n(),5)
+    def test_photo_rechecked(s):
+        s.ai=[meal(type="meal",kcal=900),meal(type="meal")]; s.img("P"); s.assertEqual(s.vals()[0],400); s.assertEqual(s.images,[["P"],["P"]])
+    def test_normal_values_not_rechecked(s):
+        for m in (dict(kcal=280,protein=16,carb=10,fat=19),dict(kcal=490,protein=42,carb=66,fat=7),dict(kcal=5,protein=0,carb=1,fat=0)):
+            s.prompts.clear(); s.ai=meal(**m); s.say("飯"); s.assertEqual(len(s.prompts),1)
+
 class Commands(Base):
     def test_edit_spacing(s):
-        s.say("雞胸")
+        s.say("雞胸"); s.ai=edit(1,"雞胸200g",50,10,0,1)
         for t in ("改 #1雞胸200g","#1 飯改半碗","改 #1 雞胸200g\n白飯半碗"): s.assertIn("已修正",s.say(t)); s.assertIn(t,s.prompts[-1])
         s.assertEqual(s.n(),1); s.say("加 2 顆蛋"); s.assertIn("使用者訊息：\n加 2 顆蛋",s.prompts[-1])
     def test_delete_restore(s):

@@ -219,6 +219,9 @@ RULES=('逐項計算營養：先在心裡逐一估算每樣食物的熱量與蛋
     '雞蛋每顆約75kcal蛋白質7g、熟飯每100g約150kcal、豆漿每100ml約35kcal蛋白質3.6g、燙青菜每100g約30kcal）。'
     '克數以標籤或使用者寫的為準（未註明生熟以熟重計）。加總後檢查 kcal 應約等於 蛋白質*4+碳水*4+脂肪*9。')
 MEAL_JSON='"kcal":數字,"protein":克,"carb":克,"starch":澱粉克,"fat":克,"fiber":膳食纖維克,"confidence":"高/中/低","items":"食物清單含克數"'
+DELTA_JSON='"items":"修改後的完整食物清單含克數","delta":{"kcal":增減數字,"protein":增減克,"carb":增減克,"fat":增減克}'
+DELTA_RULE=('delta 只計算這次有改到的食物造成的差額：增加為正、減少或刪除為負，沒改到的食物一律不算、不可重新估算。'
+    '例：地瓜葉 100g 增加 60g，只算多出的 60g，delta 約為 {"kcal":18,"protein":2,"carb":2.5,"fat":0.2}。')
 PROMPT=('先判斷圖片類型：若是InBody身體組成報告，只回JSON {"type":"inbody","bmr":基礎代謝數字,"tdee":每日必須消耗量數字,"weight":體重或空,"muscle":骨骼肌或空,"fat_pct":體脂率或空}。'
     '若是運動App截圖（Apple健身/Nike Run/Keep等，含運動時間、距離、卡路里），只回JSON {"type":"exercise","kind":"項目","minutes":分鐘數字,"kcal":數字,"date":"YYYY-MM-DD或空"}。'
     '若圖中沒有食物也不是上述報告，只回JSON {"type":"other"}。否則'+RULES+'只回JSON: {'+MEAL_JSON+'}')
@@ -226,7 +229,7 @@ PROMPT=('先判斷圖片類型：若是InBody身體組成報告，只回JSON {"t
 ROUTE=('你是LINE飲控機器人的訊息判讀器。使用者用日常口語說話，可能沒有標點、順序顛倒或有錯字。判斷他想做什麼，只回一個JSON物件，不要其他文字。\n'
  'intent 擇一：\n'
  '1. 記錄吃喝的東西（只列出食物和克數也算）：{"intent":"meal","date":"YYYY-MM-DD，沒提到則空",'+MEAL_JSON+'}。'+RULES+'\n'
- '2. 修改已記錄的餐點（例：剛剛那餐飯改半碗、再加一顆蛋到午餐）：{"intent":"edit_meal","meal_id":編號,'+MEAL_JSON+'}。從最近餐點挑出編號，沒指明就用最新一筆；沒提到的食物與克數不變，數字是修改後的完整一餐。\n'
+ '2. 修改已記錄的餐點（例：剛剛那餐飯改半碗、再加一顆蛋到午餐）：{"intent":"edit_meal","meal_id":編號,'+DELTA_JSON+'}。從最近餐點挑出編號，沒指明就用最新一筆；items 中沒提到的食物與克數照抄。'+DELTA_RULE+'\n'
  '3. 刪除餐點：{"intent":"delete_meal","meal_ids":[編號]}\n'
  '4. 記錄做過的運動：{"intent":"exercise","kind":"項目","minutes":總分鐘數，沒說則0,"date":"YYYY-MM-DD或空"}\n'
  '5. 記錄體重：{"intent":"weight","weight":公斤,"date":"YYYY-MM-DD或空"}\n'
@@ -276,6 +279,33 @@ def ai_json(prompt, images=()):
     print("ERR AI bad json",txt[:200],flush=True)
     raise AIError("AI returned invalid JSON")
 
+def macro_gap(out):
+    """三大營養素回推的熱量與 kcal 差多少；在合理誤差內回傳 0。"""
+    d=out.get("delta") if isinstance(out.get("delta"),dict) else out
+    if "protein" not in d or num(d.get("kcal"),None) is None: return 0
+    kcal=num(d["kcal"]); gap=abs(num(d.get("protein"))*4+num(d.get("carb"))*4+num(d.get("fat"))*9-kcal)
+    return gap if gap>max(30 if d is not out else 60,abs(kcal)*0.2) else 0
+
+def ai_meal(prompt, images=()):
+    """取得餐點估算；熱量與營養素對不上時請 AI 重算一次，取較吻合的結果。"""
+    out=ai_json(prompt,images); gap=macro_gap(out)
+    if not gap or time_left()<10: return out
+    print(f"macro mismatch {gap:.0f} kcal, retry",flush=True)
+    try: again=ai_json(prompt+f"\n\n你剛才回答：{json.dumps(out,ensure_ascii=False)}\n其中 蛋白質*4+碳水*4+脂肪*9 與 kcal 相差 {gap:.0f}，請重新逐項核對後，用相同JSON格式回答。",images)
+    except AIError: again={}
+    same=all(again.get(k)==out.get(k) for k in ("intent","type","meal_id")) and ("delta" in again)==("delta" in out)
+    if same and num((again.get("delta") if isinstance(again.get("delta"),dict) else again).get("kcal"),None) is not None and macro_gap(again)<gap: out=again
+    if macro_gap(out): out["confidence"]="低"   # 例如含酒精，或 AI 仍算不準
+    return out
+
+def apply_delta(old, out):
+    """old 是 get_meal 的結果。只加減改到的部分，其餘維持原本數字。"""
+    d=out.get("delta")
+    if not isinstance(d,dict) or num(d.get("kcal"),None) is None or not out.get("items"): raise AIError("AI edit without delta")
+    items=norm_meal({"kcal":0,"items":out["items"]})["items"]
+    new=lambda i,k: max(0.0,round(old[i]+num(d.get(k)),1))
+    return dict(kcal=new(1,"kcal"),protein=new(2,"protein"),carb=new(3,"carb"),fat=new(4,"fat"),items=items)
+
 def llm_text(prompt):
     try: t=ai_call(prompt).strip()
     except AIError: return None
@@ -289,12 +319,12 @@ def norm_meal(est, fallback="餐點"):
     out.update(items=str(items),confidence=str(est.get("confidence") or "中")); return out
 
 def route(user, text):
-    c=db(); rows=c.execute("SELECT id,day,note,kcal FROM meals WHERE user=? ORDER BY id DESC LIMIT 10",(user,)).fetchall(); c.close()
+    c=db(); rows=c.execute("SELECT id,day,note,kcal,p,c,f FROM meals WHERE user=? ORDER BY id DESC LIMIT 10",(user,)).fetchall(); c.close()
     k,p,_,_=today_totals(user); kt,pt,_,_=daily_targets(user)
     week="一二三四五六日"[date.today().weekday()]
     ctx=(f"今天是{date.today()}（星期{week}）。今日已吃{k:.0f}/{kt}kcal、蛋白質{p:.0f}/{pt}g。\n最近餐點（新到舊）：\n"
-         +("\n".join(f"#{i} {d} {n[:200]} {kc:.0f}kcal" for i,d,n,kc in rows) or "無"))
-    return ai_json(f"{ROUTE}\n{ctx}\n\n使用者訊息：\n{text}")
+         +("\n".join(f"#{i} {d} {n[:300]}｜{kc:.0f}kcal 蛋白質{mp:.0f}g 碳水{mc:.0f}g 脂肪{mf:.0f}g" for i,d,n,kc,mp,mc,mf in rows) or "無"))
+    return ai_meal(f"{ROUTE}\n{ctx}\n\n使用者訊息：\n{text}")
 
 # ---------- LINE ----------
 def line_post(path, body, timeout=30):
@@ -526,7 +556,7 @@ def handle_image(user, token, ids, force=False, group=False):
         reply(token,f"這張照片今天已經記成 #{dup}，先不重複記錄。",[btn("還是要再記一次","forceimg:x"),btn("不用","cancel:x")]); return
     many=(f"共有 {len(imgs)} 張照片，是同一次傳來的相簿：不同的食物要全部加總；同一份食物的不同角度只能算一次。整本相簿只回一個JSON，若有食物就以食物為主。" if len(imgs)>1 else "")
     try:
-        est=ai_json(PROMPT+many+"估算照片中餐點",imgs); kind=est.get("type")
+        est=ai_meal(PROMPT+many+"估算照片中餐點",imgs); kind=est.get("type")
         meal=norm_meal(est,"照片餐點") if kind not in ("inbody","exercise","other") else None
     except AIError: ai_failed(user,token,keep); return
     if kind=="other":
@@ -578,8 +608,8 @@ def run_intent(user, token, text, out, forced_day=None):
     day=lambda: forced_day or ai_day(out.get("date"))
     if it=="meal": add_meal(user,token,norm_meal(out,text),day())
     elif it=="edit_meal":
-        m=norm_meal(out,text); mid=int(num(out.get("meal_id")))
-        if get_meal(user,mid): update_meal(user,token,mid,m)
+        mid=int(num(out.get("meal_id"))); old=get_meal(user,mid)
+        if old: update_meal(user,token,mid,apply_delta(old,out),extra=False)
         else: reply(token,"我找不到你要改的那一餐，傳「食譜」可以看今天的餐點。",[btn("看今日餐點","cmd:食譜")])
     elif it=="delete_meal":
         ids=out.get("meal_ids"); ids=ids if isinstance(ids,list) else [ids]
@@ -648,10 +678,12 @@ def handle_command(user, token, text):
         if not old: reply(token,f"找不到 #{m.group(1)} 這餐，傳「食譜」看今日編號。"); return True
         if not AI_ON(): reply(token,"目前沒設定 AI 金鑰，無法修正內容；可以刪除後重新記錄。"); return True
         full=re.match(r"改成\s*[:：]\s*(.+)",m.group(2),re.S)   # 卡片「修正」帶入的完整清單，直接取代原內容
-        try: est=norm_meal(ai_json(f"{RULES}\n這餐的完整內容：{full.group(1)}。只計算這裡列出的項目。只回JSON: {{{MEAL_JSON}}}" if full else f"{RULES}\n原餐點：{old[5]}。原本數值：{old[1]:.0f}kcal 蛋白質{old[2]:.0f}g 碳水{old[3]:.0f}g 脂肪{old[4]:.0f}g。使用者修正：{text}。"
-                f"依修正增刪或調整項目，其他食物與克數保持不變，重新估算完整一餐。只回JSON: {{{MEAL_JSON}}}"),old[5])
+        try:
+            if full: est=norm_meal(ai_meal(f"{RULES}\n這餐的完整內容：{full.group(1)}。只計算這裡列出的項目。只回JSON: {{{MEAL_JSON}}}"),old[5])
+            else: est=apply_delta(old,ai_meal(f"{RULES}\n原餐點：{old[5]}。原本數值：{old[1]:.0f}kcal 蛋白質{old[2]:.0f}g 碳水{old[3]:.0f}g 脂肪{old[4]:.0f}g。使用者修正：{text}。"
+                f"items 中沒提到的食物與克數照抄。{DELTA_RULE}只回JSON: {{{DELTA_JSON}}}"))
         except AIError: ai_failed(user,token,{"type":"text","text":text}); return True
-        update_meal(user,token,m.group(1),est); return True
+        update_meal(user,token,m.group(1),est,extra=bool(full)); return True
     m=re.fullmatch(r"份量\s*#?(\d+)\s+(\d+)\s*%",key)
     if m: scale_meal(user,token,m.group(1),int(m.group(2))/100); return True
     if key=="最近吃過": recent_meals(user,token); return True
