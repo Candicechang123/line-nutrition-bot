@@ -5,3 +5,13 @@ services:
     plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: python3 app.py
+    # 值請到 Render 後台 Environment 填寫，不要寫在這裡
+    envVars:
+      - key: LINE_CHANNEL_SECRET
+        sync: false
+      - key: LINE_CHANNEL_ACCESS_TOKEN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
