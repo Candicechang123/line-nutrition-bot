@@ -1,43 +1,54 @@
-# LINE 群組營養機器人
+# LINE 營養機器人
 
-群組裡 @機器人 + 文字或傳餐點照片，算營養比例（著重蛋白質），並依 InBody 資料給當日缺乏/補充建議。
+用平常說話的方式記錄飲食、運動和體重，不用背指令。支援一對一聊天與群組。
 
-## 功能
-- 文字估算：`@機器人 雞胸1份 白飯1碗 雞蛋2顆`（內建食物表；設定 OPENAI_API_KEY 後改用 AI 估算，更準）
-- 照片估算：傳餐點照片（需 OPENAI_API_KEY 做影像辨識；沒設定會請使用者補文字）
-- InBody 設定：`inbody 體重70 骨骼肌32 體脂18 目標增肌`（目標可增肌/減脂/維持，蛋白質目標=體重×2.0/2.2/1.6 g）
-- 每餐記錄後自動回報今日累計與還缺多少蛋白質、建議補什麼
-- 查進度：`今日`；指令說明：`幫助`
-- 群組只回應有 @ 機器人的文字訊息，不洗版；每位使用者資料分開存（SQLite）
+## 可以怎麼用
+| 想做的事 | 範例 |
+|---|---|
+| 記餐點 | 傳照片或相簿（一次最多 10 張）；`燙地瓜葉100g 雞胸105克 飯半碗` |
+| 補登 | `昨天晚餐吃了牛肉麵`、`12/22 雞胸150g` |
+| 再記一次 | `最近吃過`，按編號 |
+| 修改 | `剛剛那餐飯改半碗`，或按卡片按鈕 |
+| 刪除與還原 | `剛剛那餐刪掉`、`復原` |
+| 運動、體重 | `跑步30分鐘`、`體重 50.5` |
+| 查詢 | `今天還差多少蛋白質`、`週報`、`12/22` |
+| 設定 | `體脂改成 24`、`配比 蛋白30 碳水45 脂肪25`、`TDEE 1800`（`TDEE 0` 恢復自動） |
 
-## 你需要做的設定（約 10 分鐘）
-1. 到 LINE Developers Console（developers.line.biz）用 LINE 帳號登入
-2. 建立 Provider → 建立 Messaging API Channel（這就是你的機器人帳號，取個名字）
-3. 在 Channel 設定裡：
-   - 「允許加入群組」打開（Allow bot to join group chats）
-   - 關閉自動回覆訊息（Auto-reply messages）
-   - 取得 Channel secret 與 Channel access token（long-lived）
-4. 把這支程式部署到有 HTTPS 的地方（Render / Railway / Fly.io 免費方案都可），環境變數設定：
-   - `LINE_CHANNEL_SECRET`
-   - `LINE_CHANNEL_ACCESS_TOKEN`
-   - `OPENAI_API_KEY`（選用，照片辨識需要）
-5. 把部署網址填回 LINE Console 的 Webhook URL，開啟 Use webhook，按 Verify 通過
-6. 用 Channel 的 QR code 加機器人好友，邀請進群組，@它試試
+- 卡片按鈕：修正（手機會帶入原內容）、只吃一半、再吃一次、改日期、移除
+- 口語刪除與修改個人資料會先請你確認；刪除、修改餐點後可傳「復原」
+- AI 忙碌時會說明沒有記錄，並附「再試一次」按鈕
 
-## 本地測試
+### 群組
+- 文字要 @ 機器人；每個人的紀錄分開計算
+- 用過機器人的人，直接傳餐點照片就會記錄；其他人的照片不處理
+- 任何人都可以「回覆」一張照片並 @ 機器人來記錄
+
+## 設定
+1. 在 [LINE Developers](https://developers.line.biz) 建立 Messaging API Channel，允許加入群組，並關閉自動回覆訊息
+2. 部署到 Render，設定環境變數：
+
+| 變數 | 用途 |
+|---|---|
+| `LINE_CHANNEL_SECRET` | 必填，驗證訊息來源 |
+| `LINE_CHANNEL_ACCESS_TOKEN` | 必填，回覆訊息 |
+| `GEMINI_API_KEY` | 口語判斷、照片辨識、營養估算（也可改用 `OPENAI_API_KEY`） |
+| `DATABASE_URL` | Postgres 連線字串，**正式使用一定要設** |
+
+3. 把部署網址填到 LINE 的 Webhook URL，開啟 Use webhook 並按 Verify
+4. 用瀏覽器打開部署網址，確認顯示 `AI: gemini | storage: postgres`
+
+### 資料保存
+沒設定 `DATABASE_URL` 時，資料只存在主機暫存空間。Render 免費方案閒置 15 分鐘就會休眠，**休眠或重新部署都會清空資料**。
+Render 的免費 Postgres 建立 30 天後會到期，長期使用請選付費方案，或其他不會到期的 Postgres 服務。
+
+### 圖文選單
+在 LINE Official Account Manager 設定，六格動作皆為「文字」：今日、食譜、運動、建議食譜、週報、個人設定。
+
+## 測試
 ```bash
-LINE_CHANNEL_SECRET=xxx LINE_CHANNEL_ACCESS_TOKEN=yyy python3 app.py
-# 另開終端用 ngrok http 8080 取得 HTTPS 網址填 Webhook
+python -m unittest   # 離線，不會呼叫 LINE 或 AI
 ```
 
 ## 注意
 - 營養數字是估算，僅供參考，不是醫療建議
-- 照片辨識每張會呼叫一次 AI API，有少量費用
-
-## v2 新增
-- Flex 營養卡片（仿截圖：餐名、kcal、蛋白質(Protein)/碳水(Carbs)/脂肪(Fat) 彩色數字、「修正這餐」「移除這餐」按鈕）
-- 修改餐點：按鈕或傳「改 #編號 雞胸150g」「刪 #編號」
-- 選單：傳 menu；今日食譜：傳「食譜」或日期 2026-12-24；週報：近7天
-- 體重紀錄：傳「體重 70.5」；InBody 設定同前
-- 建議食譜：依蛋白質缺口推薦
-- 圖文選單 Rich Menu：richmenu.json 為三格（今日/食譜/選單），需在 LINE Official Account Manager 上傳一張 2500x843 選單圖並綁定，或用 Messaging API 建立
+- 每則口語訊息與照片會呼叫一次 AI；固定用語與多數按鈕不會
